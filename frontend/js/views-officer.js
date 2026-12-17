@@ -1,0 +1,282 @@
+// PHC officer / admin views. English only: officers work in English; ASHAs see Marathi/Hindi.
+import { api } from "./api.js";
+import { h, clear, riskTile, reasonList, toast, confirmDialog, fmtDateTime, fmtAgo, fmtDate } from "./ui.js";
+import { symptomName } from "./i18n.js";
+
+const timers = [];
+export const stopTimers = () => { while (timers.length) clearInterval(timers.pop()); };
+const every = (fn, ms) => timers.push(setInterval(fn, ms));
+
+const OUTCOME_LABELS = {
+  awaiting_arrival: "Awaiting arrival",
+  arrived: "Arrived at PHC",
+  treated_phc: "Treated at PHC",
+  referred_fru: "Referred to FRU",
+  delivered: "Delivered",
+  lost_to_followup: "Lost to follow-up",
+};
+
+function liveMinutesLeft(c) {
+  if (!c.due_at) return c.minutes_left;
+  return Math.floor((new Date(c.due_at).getTime() - Date.now()) / 60000);
+}
+
+function slaBadge(c) {
+  if (c.status !== "pending") return null;
+  const m = liveMinutesLeft(c);
+  const cls = c.escalated || m < 0 ? "sla sla-over" : m <= 10 ? "sla sla-soon" : "sla";
+  return h("span", { class: cls, dataset: { due: c.due_at || "", esc: c.escalated ? "1" : "0" } },
+    c.escalated || m < 0 ? `Overdue ${Math.abs(m)} min · escalated` : `${m} min left`);
+}
+
+function trendBadge(tr) {
+  if (!tr) return null;
+  const parts = [];
+  if (tr.bp_sys_delta != null) parts.push(`BP ${tr.prev_bp} (${tr.bp_sys_delta >= 0 ? "+" : ""}${tr.bp_sys_delta}/${tr.bp_dia_delta >= 0 ? "+" : ""}${tr.bp_dia_delta})`);
+  if (tr.hb_delta != null) parts.push(`Hb ${tr.prev_hb} (${tr.hb_delta >= 0 ? "+" : ""}${tr.hb_delta})`);
+  if (!parts.length) return null;
+  return h("p", { class: "note small" }, `Change since ${fmtDate(tr.prev_visit_date)}: ${parts.join(" · ")}`);
+}
+
+function readings(v) {
+  const rows = [["Weeks pregnant", v.weeks ?? "–"], ["Blood pressure", v.bp_sys ? `${v.bp_sys}/${v.bp_dia}` : "not measured"], ["Haemoglobin", v.hb ?? "not measured"],
+    ["Danger signs", v.symptoms.length ? v.symptoms.map((s) => symptomName(s, "en")).join(", ") : "none"], ["Entered via", v.entered_via + (v.assisted ? " (assisted)" : "")], ["Visit", fmtDateTime(v.visit_date)]];
+  return h("dl", { class: "readings" }, rows.map(([k, val]) => [h("dt", null, k), h("dd", null, String(val))]));
+}
+
+async function downloadCsv(path, filename) {
+  try {
+    const res = await api(path, { raw: true });
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url; a.download = filename;
+    document.body.append(a); a.click(); a.remove();
+    URL.revokeObjectURL(url);
+  } catch (e) {
+    toast(e.message || "Export failed", "err");
+  }
+}
+
+function caseDetail(c, refresh) {
+  const v = c.visit, risk = v.risk;
+  const note = h("textarea", { class: "input", rows: 3, maxlength: 500, placeholder: "Note (required if you do not refer)", "aria-label": "Decision note" });
+  const err = h("p", { class: "error", role: "alert" });
+  const decide = async (decision) => {
+    err.textContent = "";
+    if (decision === "reject" && note.value.trim().length < 3) { err.textContent = "Please write a short reason for not referring."; return; }
+    const ok = await confirmDialog({
+      title: decision === "approve" ? "Approve referral?" : "Do not refer?",
+      body: decision === "approve" ? "The woman and her ASHA will be told to go to the PHC. This sends the referral to the facility." : "The woman and her ASHA will be told no referral is needed now.",
+      confirmLabel: decision === "approve" ? "Approve referral" : "Do not refer", danger: decision === "reject" });
+    if (!ok) return;
+    try { await api(`/api/referrals/${c.id}/decision`, { method: "POST", body: { decision, note: note.value } }); toast(decision === "approve" ? "Referral approved" : "Recorded: no referral", "ok"); refresh(); }
+    catch (e) { err.textContent = e.message; if (e.status === 409) refresh(); }
+  };
+
+  let outcomeBox = null;
+  if (c.status === "approved") {
+    const outSel = h("select", { class: "input" },
+      ["arrived", "treated_phc", "referred_fru", "delivered", "lost_to_followup"].map((o) =>
+        h("option", { value: o, selected: c.outcome === o }, OUTCOME_LABELS[o])));
+    const outNote = h("input", { class: "input", placeholder: "Optional outcome note (e.g. admitted / discharged)", value: c.outcome_note || "", maxlength: 500 });
+    outcomeBox = h("section", { class: "decision" },
+      h("h3", null, "Referral outcome"),
+      h("p", { class: "muted small" }, `Current: ${OUTCOME_LABELS[c.outcome || "awaiting_arrival"]}${c.outcome_at ? " · " + fmtDateTime(c.outcome_at) : ""}`),
+      h("div", { class: "row" }, outSel, outNote),
+      h("button", { class: "btn btn-secondary", onclick: async () => {
+        try {
+          await api(`/api/referrals/${c.id}/outcome`, { method: "POST", body: { outcome: outSel.value, note: outNote.value } });
+          toast("Outcome saved", "ok"); refresh();
+        } catch (e) { toast(e.message, "err"); }
+      } }, "Save outcome"));
+  }
+
+  return h("article", { class: "case" },
+    h("header", { class: "case-head" },
+      h("div", null, h("h2", null, c.woman.display_name),
+        h("p", { class: "muted" }, [
+          `${c.woman.age} yrs`, c.woman.village || "village n/a", `ASHA ${c.woman.asha}`,
+          c.woman.gravida ? `G${c.woman.gravida}` : null, c.woman.high_risk_history ? "HRP history" : null, `code ${c.woman.code}`,
+        ].filter(Boolean).join(" · "))),
+      slaBadge(c)),
+    riskTile(risk, { big: true }),
+    trendBadge(c.trend),
+    h("section", null, h("h3", null, "Why the system flagged this"), reasonList(risk.reasons, "en"),
+      h("p", { class: "muted small" }, `Score ${risk.score}/100 · confidence ${risk.confidence}% · engine ${risk.version}`)),
+    h("section", null, h("h3", null, "This visit"), readings(v)),
+    c.history.length ? h("section", null, h("h3", null, "Earlier visits"), h("table", { class: "table" }, h("thead", null, h("tr", null, ["Date", "Level", "BP", "Hb"].map((x) => h("th", null, x)))),
+      h("tbody", null, c.history.map((x) => h("tr", null, h("td", null, fmtDateTime(x.visit_date)), h("td", null, x.level), h("td", null, x.bp || "–"), h("td", null, x.hb ?? "–")))))) : null,
+    c.status === "pending"
+      ? h("section", { class: "decision" }, h("h3", null, "Your decision"), note, err,
+          h("div", { class: "row" }, h("button", { class: "btn btn-primary", onclick: () => decide("approve") }, "Approve referral"), h("button", { class: "btn btn-secondary", onclick: () => decide("reject") }, "Do not refer")),
+          h("p", { class: "muted small" }, "Nothing is sent to the facility until you approve."))
+      : h("section", null, h("h3", null, c.status === "approved" ? "Referral approved" : "Reviewed, not referred"), h("p", null, c.decision_note || "–"),
+          h("p", { class: "muted small" }, `${fmtDateTime(c.decided_at)}${c.external_ref ? " · ref " + c.external_ref : ""}`)),
+    outcomeBox);
+}
+
+export async function queue(ctx, status = "pending") {
+  const root = h("section", { class: "page wide" });
+  const list = h("div", { class: "stack" }), detail = h("div", { class: "detail" });
+  let cases = [], sel = null, filter = "all", query = "";
+
+  const filtered = () => cases.filter((c) => {
+    if (filter === "critical" && !c.visit.risk.critical) return false;
+    if (filter === "escalated" && !c.escalated) return false;
+    if (query) {
+      const hay = `${c.woman.display_name} ${c.woman.code} ${c.woman.village || ""} ${c.woman.asha || ""}`.toLowerCase();
+      if (!hay.includes(query.toLowerCase().trim())) return false;
+    }
+    return true;
+  });
+
+  const draw = () => {
+    clear(list);
+    const items = filtered();
+    if (!items.length) list.append(h("p", { class: "empty" }, status === "pending" ? "No matching cases waiting." : "Nothing here yet."));
+    items.forEach((c) => list.append(h("button", { class: "card case-card" + (sel === c.id ? " on" : ""), onclick: () => { sel = c.id; draw(); show(); } },
+      h("span", { class: "case-main" }, h("strong", null, c.woman.display_name),
+        h("span", { class: "muted small" }, `${c.woman.village || ""} · ${c.visit.risk.reasons.find((r) => r.points > 0)?.code.replace(/_/g, " ") || "needs review"}`),
+        c.status === "approved" && c.outcome ? h("span", { class: "chip" }, OUTCOME_LABELS[c.outcome] || c.outcome) : null),
+      h("span", { class: "case-side" }, riskTile(c.visit.risk), slaBadge(c)))));
+  };
+  const show = () => { clear(detail); const c = cases.find((x) => x.id === sel); if (c) detail.append(caseDetail(c, load)); else detail.append(h("p", { class: "empty" }, "Select a case to review.")); };
+  async function load() {
+    try { cases = await api("/api/referrals?status=" + status); } catch (e) { toast(e.message, "err"); return; }
+    const vis = filtered();
+    if (!vis.some((c) => c.id === sel)) sel = vis[0]?.id ?? null;
+    draw(); show();
+  }
+
+  const searchIn = h("input", { type: "search", class: "input", placeholder: "Filter by name, code, village, or ASHA", oninput: (e) => { query = e.target.value; draw(); } });
+  const filterRow = status === "pending" ? h("div", { class: "seg" }, [["all", "All"], ["critical", "Critical"], ["escalated", "Escalated"]].map(([k, lbl]) => {
+    const b = h("button", { class: "seg-btn" + (filter === k ? " on" : ""), onclick: () => {
+      filter = k; filterRow.querySelectorAll(".seg-btn").forEach((x) => x.classList.remove("on")); b.classList.add("on"); draw();
+    } }, lbl);
+    return b;
+  })) : null;
+
+  root.append(
+    h("div", { class: "row", style: "justify-content:space-between;align-items:center" },
+      h("h1", null, status === "pending" ? "Review queue" : status === "approved" ? "Referred" : "Reviewed, not referred"),
+      status !== "pending" ? h("button", { class: "btn btn-secondary", onclick: () => downloadCsv("/api/admin/export/referrals.csv", "asha-saathi-referrals.csv") }, "Export CSV") : null),
+    h("div", { class: "row" }, searchIn, filterRow),
+    h("div", { class: "split" }, list, detail),
+  );
+  await load();
+  if (status === "pending") {
+    every(() => { const keep = detail.querySelector("textarea")?.value; if (!keep) load(); }, 20000);
+    every(() => {
+      document.querySelectorAll(".sla[data-due]").forEach((el) => {
+        const due = el.dataset.due;
+        if (!due) return;
+        const m = Math.floor((new Date(due).getTime() - Date.now()) / 60000);
+        const esc = el.dataset.esc === "1";
+        el.className = esc || m < 0 ? "sla sla-over" : m <= 10 ? "sla sla-soon" : "sla";
+        el.textContent = esc || m < 0 ? `Overdue ${Math.abs(m)} min · escalated` : `${m} min left`;
+      });
+    }, 15000);
+  }
+  return root;
+}
+
+export async function watchlist() {
+  const w = await api("/api/watchlist");
+  return h("section", { class: "page wide" }, h("h1", null, "Watchlist"), h("p", { class: "muted" }, "At 'Watch' level: not in the review queue, but due for a revisit within 7 days."),
+    w.length ? h("table", { class: "table" }, h("thead", null, h("tr", null, ["Name", "Village", "Age", "Last visit", "Next due", "Code"].map((x) => h("th", null, x)))),
+      h("tbody", null, w.map((x) => h("tr", null, h("td", null, x.display_name), h("td", null, x.village || "–"), h("td", null, x.age), h("td", null, fmtAgo(x.last_visit_at)),
+        h("td", { class: x.overdue_days ? "error" : "" }, x.overdue_days ? `Overdue ${x.overdue_days}d` : fmtDate(x.next_visit_due)), h("td", null, x.code))))) : h("p", { class: "empty" }, "No one on the watchlist."));
+}
+
+export async function auditView() {
+  const [rows, ver] = await Promise.all([api("/api/audit?limit=150"), api("/api/audit/verify")]);
+  return h("section", { class: "page wide" },
+    h("div", { class: "row", style: "justify-content:space-between;align-items:center" },
+      h("h1", null, "Audit trail"),
+      h("button", { class: "btn btn-secondary", onclick: () => downloadCsv("/api/admin/export/audit.csv", "asha-saathi-audit.csv") }, "Export Audit CSV")),
+    h("p", { class: ver.ok ? "ok" : "error" }, ver.ok ? `Chain verified: ${ver.checked} entries, none altered.` : `Chain BROKEN at entry ${ver.broken_at}. Investigate immediately.`),
+    h("p", { class: "muted small" }, "Entries hold no names, phone numbers or readings. People appear as pseudonymous references."),
+    h("table", { class: "table" }, h("thead", null, h("tr", null, ["#", "Time", "Who", "Action", "Subject", "Details"].map((x) => h("th", null, x)))),
+      h("tbody", null, rows.map((r) => h("tr", null, h("td", null, r.id), h("td", null, fmtDateTime(r.ts)), h("td", null, r.actor_role), h("td", null, r.action.replace(/_/g, " ")), h("td", { class: "mono" }, r.ref || "–"), h("td", { class: "mono small" }, JSON.stringify(r.details)))))));
+}
+
+export async function stats() {
+  const s = await api("/api/stats");
+  const card = (label, value) => h("div", { class: "stat" }, h("strong", null, value ?? "–"), h("span", null, label));
+  const l = s.visits_7d_by_level;
+  const o = s.outcomes || {};
+  return h("section", { class: "page wide" },
+    h("div", { class: "row", style: "justify-content:space-between;align-items:center" },
+      h("h1", null, "Programme at a glance"),
+      h("button", { class: "btn btn-secondary", onclick: () => downloadCsv("/api/admin/export/referrals.csv", "asha-saathi-referrals.csv") }, "Download Referrals CSV")),
+    h("div", { class: "stats" }, card("Women registered", s.women), card("Overdue revisits", s.overdue_revisits), card("Waiting for review", s.pending), card("Referral decisions", s.decided),
+      card("Median minutes to decide", s.median_minutes_to_decision), card("Escalated (no reply in time)", s.escalated_total), card("Consent withdrawals", s.consent_withdrawals)),
+    h("h2", null, "Visits in the last 7 days"), h("div", { class: "stats" }, card("Low", l.low), card("Watch", l.watch), card("High", l.high)),
+    Object.keys(o).length ? [h("h2", null, "Referral outcomes"), h("div", { class: "stats" }, Object.entries(o).map(([k, v]) => card(OUTCOME_LABELS[k] || k, v)))] : null);
+}
+
+export async function outbox() {
+  const rows = await api("/api/outbox");
+  return h("section", { class: "page wide" }, h("h1", null, "SMS outbox"), h("p", { class: "muted" }, "Numbers are masked; messages carry no clinical readings."),
+    h("table", { class: "table" }, h("thead", null, h("tr", null, ["Time", "To", "Purpose", "Status", "Ref / Error", "Message"].map((x) => h("th", null, x)))),
+      h("tbody", null, rows.map((m) => h("tr", null, h("td", null, fmtDateTime(m.at)), h("td", { class: "mono" }, m.to), h("td", null, m.purpose), h("td", null, `${m.status} (${m.attempts})`),
+        h("td", { class: "mono small" }, m.last_error || m.provider_ref || "–"), h("td", null, m.body))))));
+}
+
+export async function adminView(ctx) {
+  const [phcs, villages, users] = await Promise.all([api("/api/admin/phcs"), api("/api/admin/villages"), api("/api/admin/users")]);
+  const root = h("section", { class: "page wide" });
+
+  const uName = h("input", { class: "input", placeholder: "username (e.g. asha3)" });
+  const uFull = h("input", { class: "input", placeholder: "Full name" });
+  const uPass = h("input", { class: "input", type: "password", placeholder: "Password (8+ chars)" });
+  const uRole = h("select", { class: "input" }, ["asha", "officer", "admin"].map((r) => h("option", { value: r }, r)));
+  const uPhc = h("select", { class: "input" }, phcs.map((p) => h("option", { value: p.id }, p.name)));
+  const uPhone = h("input", { class: "input", placeholder: "Mobile (for SMS alerts)" });
+  const uLang = h("select", { class: "input" }, [["mr", "Marathi"], ["hi", "Hindi"], ["en", "English"]].map(([k, l]) => h("option", { value: k }, l)));
+  const uErr = h("p", { class: "error" });
+
+  const vName = h("input", { class: "input", placeholder: "New village name" });
+  const vPhc = h("select", { class: "input" }, phcs.map((p) => h("option", { value: p.id }, p.name)));
+
+  root.append(
+    h("div", { class: "row", style: "justify-content:space-between;align-items:center" },
+      h("h1", null, "Admin & Operations"),
+      h("button", { class: "btn btn-secondary", onclick: async () => {
+        const r = await api("/api/sla/run", { method: "POST" });
+        toast(`SLA check ran: ${r.escalated} escalated`, "ok");
+      } }, "Run SLA Escalation Check")),
+    h("h2", null, "Users (ASHAs, Officers, Admins)"),
+    h("div", { class: "card", style: "flex-direction:column;align-items:stretch" },
+      h("div", { class: "row" }, uName, uFull, uPass, uRole, uPhc, uPhone, uLang),
+      uErr,
+      h("button", { class: "btn btn-primary", onclick: async () => {
+        uErr.textContent = "";
+        try {
+          await api("/api/admin/users", { method: "POST", body: {
+            username: uName.value, full_name: uFull.value, password: uPass.value, role: uRole.value,
+            phc_id: uRole.value === "admin" ? null : Number(uPhc.value), phone: uPhone.value || null, language: uLang.value,
+          } });
+          toast("User created", "ok"); ctx.render();
+        } catch (e) { uErr.textContent = e.message; }
+      } }, "Create user")),
+    h("table", { class: "table" },
+      h("thead", null, h("tr", null, ["ID", "Username", "Name", "Role", "PHC", "Lang", "Status", "Action"].map((x) => h("th", null, x)))),
+      h("tbody", null, users.map((u) => h("tr", null,
+        h("td", null, u.id), h("td", { class: "mono" }, u.username), h("td", null, u.full_name), h("td", null, u.role),
+        h("td", null, phcs.find((p) => p.id === u.phc_id)?.name || "–"), h("td", null, u.language),
+        h("td", { class: u.active ? "ok" : "error" }, u.active ? "Active" : "Disabled"),
+        h("td", null, h("button", { class: "btn btn-quiet", onclick: async () => {
+          try { await api(`/api/admin/users/${u.id}`, { method: "PATCH", body: { active: !u.active } }); toast("Updated", "ok"); ctx.render(); }
+          catch (e) { toast(e.message, "err"); }
+        } }, u.active ? "Disable" : "Enable")))))),
+    h("h2", null, "Villages"),
+    h("div", { class: "row" }, vName, vPhc, h("button", { class: "btn btn-secondary", onclick: async () => {
+      try { await api("/api/admin/villages", { method: "POST", body: { name: vName.value, phc_id: Number(vPhc.value) } }); toast("Village added", "ok"); ctx.render(); }
+      catch (e) { toast(e.message, "err"); }
+    } }, "Add village")),
+    h("div", { class: "chips" }, villages.map((v) => h("span", { class: "chip" }, `${v.name} (PHC #${v.phc_id})`))),
+  );
+  return root;
+}
