@@ -1,0 +1,129 @@
+"""Everything an ASHA uses: her women, the offline-safe sync endpoint, voice parsing, ABDM lookup."""
+from functools import lru_cache
+
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from .. import nlu, services
+from ..db import get_db
+from ..deps import require
+from ..integrations import abdm
+from ..models import User, Village, Woman
+from ..risk import ALL_SYMPTOMS
+from ..schemas import SyncIn, VoiceParseIn
+from ..services import OpError
+
+router = APIRouter(prefix="/api", tags=["field"])
+
+
+@lru_cache(maxsize=1)
+def _whisper_model():
+    from faster_whisper import WhisperModel  # type: ignore
+
+    return WhisperModel("small", device="cpu", compute_type="int8")
+
+
+@router.get("/bootstrap")
+def bootstrap(user: User = Depends(require("asha")), db: Session = Depends(get_db)):
+    """Everything the phone needs to work offline: her women with visit history and her PHC's villages."""
+    women = db.execute(select(Woman).where(Woman.asha_id == user.id).order_by(Woman.display_name)).scalars().all()
+    villages = db.execute(select(Village).where(Village.phc_id == user.phc_id).order_by(Village.name)).scalars().all()
+    return {
+        "women": [services.woman_view(w, with_visits=True) for w in women],
+        "villages": [{"id": v.id, "name": v.name} for v in villages],
+        "symptoms": ALL_SYMPTOMS,
+    }
+
+
+@router.post("/sync")
+def sync(body: SyncIn, user: User = Depends(require("asha")), db: Session = Depends(get_db)):
+    """Idempotent batch endpoint. The phone queues every action with a client-made UUID and replays
+    the queue until each is acknowledged; a repeated UUID returns the stored result, so a dropped
+    connection can never create a duplicate or lose a request. Each op commits on its own."""
+    results = []
+    remap: dict[str, str] = {}  # a code the server had to change -> its replacement, within this batch
+    for op in body.ops:
+        d = op.model_dump()
+        code_field = "code" if op.op == "create_woman" else "woman_code"
+        if code_field == "woman_code" and services.normalize_code(d["woman_code"]) in remap:
+            d["woman_code"] = op.woman_code = remap[services.normalize_code(d["woman_code"])]
+        try:
+            if op.op == "create_woman":
+                w, created = services.create_woman(db, user, d)
+                db.commit()
+                if w.code != services.normalize_code(op.code):
+                    remap[services.normalize_code(op.code)] = w.code
+                results.append({"client_uuid": op.client_uuid, "status": "ok" if created else "duplicate",
+                                "data": {"code": w.code, "code_changed": w.code != services.normalize_code(op.code)}})
+            elif op.op == "create_visit":
+                v, created = services.record_visit(db, user, d)
+                db.commit()
+                results.append({"client_uuid": op.client_uuid, "status": "ok" if created else "duplicate",
+                                "data": services.visit_view(v)})
+            else:
+                try:
+                    w = services.find_woman(db, user, op.woman_code)
+                except OpError as e:
+                    if e.code == "not_found":  # already erased: withdrawing twice is fine
+                        results.append({"client_uuid": op.client_uuid, "status": "duplicate", "data": {"erased": True}})
+                        continue
+                    raise
+                data = services.withdraw_consent(db, user, w, op.via)
+                db.commit()
+                results.append({"client_uuid": op.client_uuid, "status": "ok", "data": data})
+        except OpError as e:
+            db.rollback()
+            results.append({"client_uuid": op.client_uuid, "status": "error", "error": e.code, "detail": e.message})
+    services.dispatch_outbox(db)
+    return {"results": results}
+
+
+@router.get("/women")
+def list_women(user: User = Depends(require("asha")), db: Session = Depends(get_db)):
+    rows = db.execute(select(Woman).where(Woman.asha_id == user.id).order_by(Woman.display_name)).scalars().all()
+    return [services.woman_view(w) for w in rows]
+
+
+@router.get("/women/{code}")
+def get_woman(code: str, user: User = Depends(require("asha")), db: Session = Depends(get_db)):
+    try:
+        return services.woman_view(services.find_woman(db, user, code), with_visits=True)
+    except OpError as e:
+        raise HTTPException(e.status, e.message)
+
+
+@router.post("/voice/parse")
+def voice_parse(body: VoiceParseIn, user: User = Depends(require("asha"))):
+    return nlu.parse(body.transcript, body.lang)
+
+
+@router.post("/voice/transcribe")
+async def voice_transcribe(lang: str = "mr", audio: UploadFile = File(...), user: User = Depends(require("asha"))):
+    """Server-side speech-to-text with open-source Whisper (faster-whisper), for phones whose
+    browser has no speech recognition. Optional dependency; the client falls back to the form."""
+    try:
+        model = _whisper_model()
+    except ImportError:
+        raise HTTPException(501, "Server transcription is not installed. Install faster-whisper to enable it.")
+    import os
+    import tempfile
+
+    data = await audio.read()
+    if len(data) > 5 * 1024 * 1024:
+        raise HTTPException(413, "Recording too long")
+    fd, tmp_path = tempfile.mkstemp(suffix=".webm")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        segments, _ = model.transcribe(tmp_path, language=lang if lang in ("mr", "hi", "en") else None)
+        text = " ".join(s.text for s in segments).strip()
+    finally:
+        if os.path.exists(tmp_path):
+            os.remove(tmp_path)
+    return {"transcript": text, **nlu.parse(text, lang if lang in ("mr", "hi", "en") else "mr")}
+
+
+@router.get("/integrations/abdm/lookup")
+def abdm_lookup(abha: str, user: User = Depends(require("asha"))):
+    return abdm.lookup(abha)

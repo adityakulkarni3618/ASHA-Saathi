@@ -1,0 +1,134 @@
+import asyncio
+import logging
+import os
+import time
+import uuid
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from sqlalchemy import text
+
+from . import __version__, services
+from .config import DEFAULT_SECRET, DEFAULT_SMS_SECRET, get_settings
+from .db import Base, SessionLocal, engine
+from .routers import admin, auth, field, officer, public, sms
+
+log = logging.getLogger("asha")
+settings = get_settings()
+
+
+def _tick():
+    with SessionLocal() as db:
+        n = services.escalate_overdue(db)
+        db.commit()
+        services.dispatch_outbox(db)
+        if n:
+            log.warning("escalated %d overdue referral(s)", n)
+
+
+async def _worker():
+    while True:
+        try:
+            await asyncio.to_thread(_tick)
+        except Exception:  # keep the loop alive; the next tick retries
+            log.exception("background tick failed")
+        await asyncio.sleep(settings.sla_check_seconds)
+
+
+def _run_migrations():
+    try:
+        from alembic import command
+        from alembic.config import Config
+
+        ini = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "alembic.ini"))
+        if os.path.exists(ini):
+            cfg = Config(ini)
+            cfg.set_main_option("sqlalchemy.url", settings.database_url)
+            command.upgrade(cfg, "head")
+            return
+    except Exception:
+        log.exception("alembic auto-migration failed")
+        raise
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    if settings.is_production:
+        if settings.secret_key == DEFAULT_SECRET or len(settings.secret_key) < 32:
+            raise RuntimeError("Refusing to start in production with a default or short SECRET_KEY")
+        if settings.sms_webhook_secret in (DEFAULT_SMS_SECRET, "change-me", ""):
+            raise RuntimeError("Refusing to start in production with the default SMS_WEBHOOK_SECRET")
+    if settings.auto_migrate:
+        _run_migrations()
+    else:
+        Base.metadata.create_all(engine)
+    if settings.seed_on_start:
+        from .seed import seed
+
+        with SessionLocal() as db:
+            log.info("seed: %s", seed(db))
+    task = asyncio.create_task(_worker()) if settings.run_background_worker else None
+    yield
+    if task:
+        task.cancel()
+
+
+app = FastAPI(title=settings.app_name, version=__version__, lifespan=lifespan,
+              description="Pregnancy risk screening, referral and audit backend for ASHA workers.")
+
+if settings.cors_origins:
+    app.add_middleware(CORSMiddleware, allow_origins=[o.strip() for o in settings.cors_origins.split(",")],
+                       allow_methods=["*"], allow_headers=["*"])
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    req_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex[:12]
+    t0 = time.monotonic()
+    resp = await call_next(request)
+    resp.headers["X-Request-ID"] = req_id
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["X-Frame-Options"] = "DENY"
+    resp.headers["Referrer-Policy"] = "no-referrer"
+    resp.headers["Permissions-Policy"] = "microphone=(self), camera=(), geolocation=()"
+    resp.headers["Content-Security-Policy"] = (
+        "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; "
+        "connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'"
+    )
+    if request.url.path.startswith("/api"):
+        resp.headers["Cache-Control"] = "no-store"  # never let a proxy or browser keep health data
+    if settings.is_production:
+        log.info("req_id=%s method=%s path=%s status=%s ms=%.1f",
+                 req_id, request.method, request.url.path, resp.status_code, (time.monotonic() - t0) * 1000)
+    return resp
+
+
+@app.get("/healthz", tags=["ops"])
+def healthz():
+    return {"ok": True, "version": __version__}
+
+
+@app.get("/readyz", tags=["ops"])
+def readyz():
+    try:
+        with SessionLocal() as db:
+            db.execute(text("SELECT 1"))
+        return {"ok": True, "db": "ready", "version": __version__}
+    except Exception:
+        return JSONResponse({"ok": False, "db": "unavailable"}, status_code=503)
+
+
+for r in (auth.router, field.router, officer.router, public.router, sms.router, admin.router):
+    app.include_router(r)
+
+_frontend = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", settings.frontend_dir))
+if os.path.isdir(_frontend):
+
+    @app.get("/sw.js", include_in_schema=False)
+    def service_worker():
+        return FileResponse(os.path.join(_frontend, "sw.js"), media_type="text/javascript", headers={"Cache-Control": "no-cache"})
+
+    app.mount("/", StaticFiles(directory=_frontend, html=True), name="frontend")

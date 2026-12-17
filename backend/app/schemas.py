@@ -1,0 +1,108 @@
+from typing import Annotated, Literal, Union
+
+from pydantic import BaseModel, Field
+
+
+class LoginIn(BaseModel):
+    username: str = Field(min_length=1, max_length=60)
+    password: str = Field(min_length=1, max_length=200)
+
+
+class PasswordChangeIn(BaseModel):
+    current_password: str = Field(min_length=1, max_length=200)
+    new_password: str = Field(min_length=8, max_length=200)
+
+
+class ConsentIn(BaseModel):
+    given: bool
+    method: Literal["spoken", "assisted"] = "spoken"
+    language: Literal["mr", "hi", "en"] = "mr"
+    read_back_confirmed: bool = False
+    given_at: str | None = None
+
+
+class WomanOp(BaseModel):
+    op: Literal["create_woman"]
+    client_uuid: str = Field(min_length=8, max_length=64)
+    code: str = Field(default="", max_length=16)
+    display_name: str = Field(max_length=80)
+    age: int
+    village_id: int | None = None
+    phone: str | None = Field(default=None, max_length=20)
+    abha_ref: str | None = Field(default=None, max_length=40)
+    gravida: int | None = Field(default=None, ge=1, le=20)
+    high_risk_history: bool = False
+    consent: ConsentIn
+
+
+class VisitOp(BaseModel):
+    op: Literal["create_visit"]
+    client_uuid: str = Field(min_length=8, max_length=64)
+    woman_code: str = Field(max_length=16)
+    visit_date: str | None = None
+    captured_at: str | None = None
+    weeks: int | None = None
+    bp_sys: int | None = None
+    bp_dia: int | None = None
+    hb: float | None = None
+    symptoms: list[str] = Field(default_factory=list, max_length=20)
+    entered_via: Literal["app", "voice", "sms"] = "app"
+    readback_confirmed: bool = True
+    assisted: bool = False
+
+
+class WithdrawOp(BaseModel):
+    op: Literal["withdraw_consent"]
+    client_uuid: str = Field(min_length=8, max_length=64)
+    woman_code: str = Field(max_length=16)
+    via: Literal["asha", "app"] = "asha"
+
+
+Op = Annotated[Union[WomanOp, VisitOp, WithdrawOp], Field(discriminator="op")]
+
+
+class SyncIn(BaseModel):
+    ops: list[Op] = Field(max_length=200)
+
+
+class DecisionIn(BaseModel):
+    decision: Literal["approve", "reject"]
+    note: str = Field(default="", max_length=500)
+
+
+class OutcomeIn(BaseModel):
+    outcome: Literal["arrived", "treated_phc", "referred_fru", "delivered", "lost_to_followup"]
+    note: str = Field(default="", max_length=500)
+
+
+class VoiceParseIn(BaseModel):
+    transcript: str = Field(max_length=1000)
+    lang: Literal["mr", "hi", "en"] = "mr"
+
+
+class SmsInboundIn(BaseModel):
+    sender: str = Field(alias="from", max_length=20)
+    text: str = Field(max_length=300)
+
+    model_config = {"populate_by_name": True}
+
+
+class UserCreateIn(BaseModel):
+    username: str = Field(min_length=3, max_length=60)
+    password: str = Field(min_length=8, max_length=200)
+    full_name: str = Field(min_length=2, max_length=120)
+    role: Literal["asha", "officer", "admin"]
+    phc_id: int | None = None
+    phone: str | None = Field(default=None, max_length=20)
+    language: Literal["mr", "hi", "en"] = "mr"
+
+
+class UserPatchIn(BaseModel):
+    active: bool | None = None
+    password: str | None = Field(default=None, min_length=8, max_length=200)
+    language: Literal["mr", "hi", "en"] | None = None
+
+
+class VillageCreateIn(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    phc_id: int

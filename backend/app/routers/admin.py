@@ -1,0 +1,146 @@
+"""Admin operations: PHC/village setup, ASHA & officer account management, and de-identified CSV exports."""
+import csv
+import io
+import json
+
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import StreamingResponse
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from .. import audit
+from ..db import get_db, iso
+from ..deps import require
+from ..models import PHC, AuditLog, Referral, User, Village
+from ..schemas import UserCreateIn, UserPatchIn, VillageCreateIn
+from ..security import encrypt, hash_password, mask_phone, normalize_phone, subject_hash
+
+router = APIRouter(prefix="/api/admin", tags=["admin"])
+
+
+def _admin_user_view(u: User) -> dict:
+    return {
+        "id": u.id, "username": u.username, "full_name": u.full_name, "role": u.role,
+        "phc_id": u.phc_id, "language": u.language, "active": u.active,
+        "has_phone": bool(u.phone_hash),
+    }
+
+
+@router.get("/phcs")
+def list_phcs(user: User = Depends(require("admin")), db: Session = Depends(get_db)):
+    rows = db.execute(select(PHC).order_by(PHC.id)).scalars().all()
+    return [{"id": p.id, "name": p.name, "block": p.block, "district": p.district, "coordinator_name": p.coordinator_name} for p in rows]
+
+
+@router.get("/villages")
+def list_villages(user: User = Depends(require("admin")), db: Session = Depends(get_db)):
+    rows = db.execute(select(Village).order_by(Village.phc_id, Village.name)).scalars().all()
+    return [{"id": v.id, "name": v.name, "phc_id": v.phc_id} for v in rows]
+
+
+@router.post("/villages", status_code=201)
+def create_village(body: VillageCreateIn, user: User = Depends(require("admin")), db: Session = Depends(get_db)):
+    if db.get(PHC, body.phc_id) is None:
+        raise HTTPException(404, "PHC not found")
+    v = Village(name=body.name.strip(), phc_id=body.phc_id)
+    db.add(v)
+    db.flush()
+    audit.log(db, user, "village_created", "village", str(v.id), {"phc_id": body.phc_id})
+    db.commit()
+    return {"id": v.id, "name": v.name, "phc_id": v.phc_id}
+
+
+@router.get("/users")
+def list_users(user: User = Depends(require("admin")), db: Session = Depends(get_db)):
+    rows = db.execute(select(User).order_by(User.id)).scalars().all()
+    return [_admin_user_view(u) for u in rows]
+
+
+@router.post("/users", status_code=201)
+def create_user(body: UserCreateIn, user: User = Depends(require("admin")), db: Session = Depends(get_db)):
+    uname = body.username.strip().lower()
+    if db.execute(select(User).where(User.username == uname)).scalar_one_or_none():
+        raise HTTPException(409, "Username already exists")
+    if body.role in ("asha", "officer"):
+        if not body.phc_id or db.get(PHC, body.phc_id) is None:
+            raise HTTPException(400, "Valid phc_id is required for ASHA and officer accounts")
+    phone = normalize_phone(body.phone)
+    u = User(
+        username=uname,
+        password_hash=hash_password(body.password),
+        full_name=body.full_name.strip(),
+        role=body.role,
+        phc_id=body.phc_id if body.role != "admin" else None,
+        phone_enc=encrypt(phone),
+        phone_hash=subject_hash(phone) if phone else None,
+        language=body.language,
+        active=True,
+    )
+    db.add(u)
+    db.flush()
+    audit.log(db, user, "user_created", "user", str(u.id), {"role": u.role, "phc_id": u.phc_id, "phone_masked": mask_phone(phone)})
+    db.commit()
+    return _admin_user_view(u)
+
+
+@router.patch("/users/{user_id}")
+def patch_user(user_id: int, body: UserPatchIn, user: User = Depends(require("admin")), db: Session = Depends(get_db)):
+    target = db.get(User, user_id)
+    if target is None:
+        raise HTTPException(404, "User not found")
+    if target.id == user.id and body.active is False:
+        raise HTTPException(400, "Cannot deactivate your own admin account")
+    changed = {}
+    if body.active is not None:
+        target.active = body.active
+        changed["active"] = body.active
+    if body.language is not None:
+        target.language = body.language
+        changed["language"] = body.language
+    if body.password is not None:
+        target.password_hash = hash_password(body.password)
+        changed["password_reset"] = True
+    audit.log(db, user, "user_updated", "user", str(target.id), changed)
+    db.commit()
+    return _admin_user_view(target)
+
+
+@router.get("/export/referrals.csv")
+def export_referrals_csv(user: User = Depends(require("officer", "admin")), db: Session = Depends(get_db)):
+    """De-identified referral & outcome CSV export (no woman names or phone numbers)."""
+    q = select(Referral).order_by(Referral.id.desc())
+    if user.role != "admin":
+        q = q.where(Referral.phc_id == user.phc_id)
+    rows = db.execute(q.limit(2000)).scalars().all()
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["referral_id", "phc_id", "subject_ref", "status", "outcome", "risk_level", "risk_score", "critical", "escalated", "created_at", "decided_at", "outcome_at", "external_ref"])
+    for r in rows:
+        v = r.visit
+        w.writerow([
+            r.id, r.phc_id, subject_hash(r.woman.code), r.status, r.outcome or "",
+            v.risk_level, v.risk_score, v.critical, r.escalated_at is not None,
+            iso(r.created_at) or "", iso(r.decided_at) or "", iso(r.outcome_at) or "", r.external_ref or "",
+        ])
+    buf.seek(0)
+    return StreamingResponse(
+        iter([buf.getvalue()]),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="asha-saathi-referrals.csv"'},
+    )
+
+
+@router.get("/export/audit.csv")
+def export_audit_csv(user: User = Depends(require("officer", "admin")), db: Session = Depends(get_db)):
+    rows = db.execute(select(AuditLog).order_by(AuditLog.id.desc()).limit(5000)).scalars().all()
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["id", "ts", "actor_role", "actor_id", "action", "entity", "entity_ref", "details", "hash"])
+    for e in rows:
+        w.writerow([e.id, iso(e.ts), e.actor_role, e.actor_id or "", e.action, e.entity, e.entity_ref, json.dumps(e.details, ensure_ascii=False), e.hash])
+    buf.seek(0)
+    return StreamingResponse(
+        iter([buf.getvalue()]),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="asha-saathi-audit.csv"'},
+    )

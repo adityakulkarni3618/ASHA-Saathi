@@ -1,0 +1,421 @@
+"""Domain logic. Routers stay thin; everything that changes state lives here, runs inside the
+caller's transaction, and writes its audit entry in that same transaction."""
+from datetime import datetime, timedelta
+
+from sqlalchemy import delete, select
+from sqlalchemy.orm import Session
+
+from . import audit, ml_assist
+from .config import get_settings
+from .db import iso, utcnow
+from .integrations import ambulance, phc, sms_gateway
+from .models import PHC, ConsentRecord, Referral, SmsMessage, User, Village, Visit, Woman
+from .risk import assess
+from .security import (
+    decrypt, encrypt, mask_phone, new_code, normalize_code, normalize_phone, subject_hash, valid_code,
+)
+from .sms_templates import render
+
+
+class OpError(Exception):
+    def __init__(self, code: str, message: str = "", status: int = 400):
+        super().__init__(message or code)
+        self.code, self.message, self.status = code, message or code, status
+
+
+def _is_pg(db: Session) -> bool:
+    bind = db.get_bind()
+    return bind is not None and bind.dialect.name == "postgresql"
+
+
+# ------------------------------------------------------------------------------------------- SMS
+def queue_sms(db: Session, phone: str | None, body: str, purpose: str, subject: str | None = None):
+    phone = normalize_phone(phone)
+    if not phone:
+        return None
+    msg = SmsMessage(to_enc=encrypt(phone), to_masked=mask_phone(phone), body=body, purpose=purpose, subject_hash=subject)
+    db.add(msg)
+    db.flush()
+    return msg
+
+
+def dispatch_outbox(db: Session, limit: int = 50) -> int:
+    sent = 0
+    q = (
+        select(SmsMessage)
+        .where(SmsMessage.status == "queued", SmsMessage.attempts < 5)
+        .order_by(SmsMessage.id)
+        .limit(limit)
+    )
+    if _is_pg(db):
+        q = q.with_for_update(skip_locked=True)
+    rows = db.execute(q).scalars().all()
+    for m in rows:
+        m.attempts += 1
+        try:
+            ok, ref, err = sms_gateway.send_with_receipt(decrypt(m.to_enc) or "", m.body)
+            if ok:
+                m.status, m.sent_at, m.provider_ref, m.last_error = "sent", utcnow(), ref, None
+                sent += 1
+            else:
+                m.last_error = err
+                if m.attempts >= 5:
+                    m.status = "failed"
+        except Exception as exc:
+            m.last_error = str(exc)[:180]
+            if m.attempts >= 5:
+                m.status = "failed"
+    db.commit()
+    return sent
+
+
+# ----------------------------------------------------------------------------------------- views
+def status_label(woman: Woman) -> str:
+    visit = woman.visits[0] if woman.visits else None
+    if visit is None:
+        return "Registered"
+    ref = visit.referral
+    if ref is None:
+        return "Received"
+    return {"pending": "Under review", "approved": "Referred", "rejected": "Reviewed"}[ref.status]
+
+
+def visit_view(v: Visit) -> dict:
+    ref = v.referral
+    return {
+        "id": v.id, "client_uuid": v.client_uuid, "visit_date": iso(v.visit_date), "weeks": v.weeks,
+        "bp_sys": v.bp_sys, "bp_dia": v.bp_dia, "hb": v.hb, "symptoms": v.symptoms,
+        "entered_via": v.entered_via, "assisted": v.assisted,
+        "risk": {"level": v.risk_level, "score": v.risk_score, "confidence": v.confidence, "uncertain": v.uncertain,
+                 "critical": v.critical, "advice": v.advice, "reasons": v.reasons, "version": v.engine_version},
+        "referral": None if ref is None else {
+            "id": ref.id, "status": ref.status, "due_at": iso(ref.due_at), "escalated": ref.escalated_at is not None,
+            "decided_at": iso(ref.decided_at), "decision_note": ref.decision_note, "external_ref": ref.external_ref,
+            "outcome": ref.outcome, "outcome_note": ref.outcome_note, "outcome_at": iso(ref.outcome_at),
+        },
+    }
+
+
+def woman_view(w: Woman, with_visits: bool = False) -> dict:
+    now = utcnow()
+    overdue_days = None
+    if w.next_visit_due and w.next_visit_due < now:
+        overdue_days = max(1, int((now - w.next_visit_due).total_seconds() // 86400))
+    d = {
+        "id": w.id, "client_uuid": w.client_uuid, "code": w.code, "display_name": w.display_name, "age": w.age,
+        "village": w.village.name if w.village else None, "village_id": w.village_id, "has_phone": bool(w.phone_enc),
+        "consent_at": iso(w.consent_at), "consent_language": w.consent_language, "assisted": w.assisted,
+        "gravida": w.gravida, "high_risk_history": w.high_risk_history,
+        "last_visit_at": iso(w.last_visit_at), "last_level": w.last_level, "last_uncertain": w.last_uncertain,
+        "next_visit_due": iso(w.next_visit_due), "overdue_days": overdue_days,
+        "status": status_label(w),
+    }
+    if with_visits:
+        d["visits"] = [visit_view(v) for v in w.visits]
+    return d
+
+
+def _compute_trend(v: Visit, prior_visits: list[Visit]) -> dict | None:
+    prev = prior_visits[0] if prior_visits else None
+    if prev is None:
+        return None
+    bp_sys_delta = (v.bp_sys - prev.bp_sys) if (v.bp_sys is not None and prev.bp_sys is not None) else None
+    bp_dia_delta = (v.bp_dia - prev.bp_dia) if (v.bp_dia is not None and prev.bp_dia is not None) else None
+    hb_delta = round(v.hb - prev.hb, 1) if (v.hb is not None and prev.hb is not None) else None
+    return {
+        "prev_visit_date": iso(prev.visit_date),
+        "prev_bp": f"{prev.bp_sys}/{prev.bp_dia}" if prev.bp_sys else None,
+        "prev_hb": prev.hb,
+        "bp_sys_delta": bp_sys_delta,
+        "bp_dia_delta": bp_dia_delta,
+        "hb_delta": hb_delta,
+    }
+
+
+def case_view(ref: Referral) -> dict:
+    v, w = ref.visit, ref.woman
+    now = utcnow()
+    prior = [x for x in w.visits if x.id != v.id]
+    history = [
+        {"visit_date": iso(x.visit_date), "level": x.risk_level, "bp": f"{x.bp_sys}/{x.bp_dia}" if x.bp_sys else None, "hb": x.hb}
+        for x in prior
+    ][:5]
+    return {
+        "id": ref.id, "status": ref.status, "created_at": iso(ref.created_at), "due_at": iso(ref.due_at),
+        "minutes_left": int((ref.due_at - now).total_seconds() // 60) if ref.status == "pending" else None,
+        "escalated": ref.escalated_at is not None, "decided_at": iso(ref.decided_at), "decision_note": ref.decision_note,
+        "external_ref": ref.external_ref,
+        "outcome": ref.outcome, "outcome_note": ref.outcome_note, "outcome_at": iso(ref.outcome_at),
+        "woman": {"code": w.code, "display_name": w.display_name, "age": w.age, "village": w.village.name if w.village else None,
+                  "asha": w.asha.full_name, "assisted": w.assisted, "gravida": w.gravida, "high_risk_history": w.high_risk_history},
+        "visit": visit_view(v), "trend": _compute_trend(v, prior), "history": history,
+    }
+
+
+# -------------------------------------------------------------------------------------- consent
+def _parse_dt(value, default: datetime) -> datetime:
+    """Accept an ISO string from a client and return naive UTC."""
+    if not value:
+        return default
+    try:
+        dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return default
+    if dt.tzinfo is not None:
+        dt = (dt - dt.utcoffset()).replace(tzinfo=None)
+    return dt
+
+
+# ---------------------------------------------------------------------------------------- women
+def create_woman(db: Session, actor: User, op: dict) -> tuple[Woman, bool]:
+    if actor.role != "asha" or not actor.phc_id:
+        raise OpError("forbidden", "Only an ASHA can register a woman.", 403)
+    existing = db.execute(select(Woman).where(Woman.client_uuid == op["client_uuid"])).scalar_one_or_none()
+    if existing:
+        if existing.asha_id != actor.id:
+            raise OpError("forbidden", "This record belongs to another ASHA.", 403)
+        return existing, False
+
+    consent = op.get("consent") or {}
+    if not consent.get("given") or not consent.get("read_back_confirmed"):
+        raise OpError("consent_required", "No consent, no record: consent must be given and read back.")
+    name = (op.get("display_name") or "").strip()
+    if not name or len(name) > 80:
+        raise OpError("validation", "Name (first name or nickname) is required.")
+    age = op.get("age")
+    if not isinstance(age, int) or not 10 <= age <= 60:
+        raise OpError("validation", "Age must be between 10 and 60.")
+    village_id = op.get("village_id")
+    if village_id is not None:
+        v = db.get(Village, village_id)
+        if v is None or v.phc_id != actor.phc_id:
+            raise OpError("validation", "Village is not in your PHC area.")
+
+    code = normalize_code(op.get("code") or "")
+    if not valid_code(code) or db.execute(select(Woman).where(Woman.code == code)).scalar_one_or_none():
+        code = new_code()
+        while db.execute(select(Woman).where(Woman.code == code)).scalar_one_or_none():
+            code = new_code()
+
+    phone = normalize_phone(op.get("phone"))
+    method = consent.get("method") if consent.get("method") in ("spoken", "assisted") else "spoken"
+    lang = consent.get("language") if consent.get("language") in ("mr", "hi", "en") else "mr"
+    gravida = op.get("gravida") if isinstance(op.get("gravida"), int) and 1 <= op["gravida"] <= 20 else None
+    w = Woman(
+        client_uuid=op["client_uuid"], code=code, asha_id=actor.id, phc_id=actor.phc_id, village_id=village_id,
+        display_name=name, age=age, phone_enc=encrypt(phone), phone_hash=subject_hash(phone) if phone else None,
+        abha_ref=(op.get("abha_ref") or None), consent_at=_parse_dt(consent.get("given_at"), utcnow()),
+        consent_method=method, consent_language=lang, assisted=method == "assisted",
+        gravida=gravida, high_risk_history=bool(op.get("high_risk_history", False)),
+    )
+    db.add(w)
+    db.flush()
+    db.add(ConsentRecord(subject_hash=subject_hash(code), event="given", method=method, language=lang,
+                         read_back_confirmed=True, recorded_by_id=actor.id))
+    audit.log(db, actor, "woman_registered", "woman", subject_hash(code),
+              {"consent_method": method, "language": lang, "has_phone": bool(phone), "client_code_kept": code == normalize_code(op.get("code") or "")})
+    return w, True
+
+
+def find_woman(db: Session, actor: User, code: str) -> Woman:
+    w = db.execute(select(Woman).where(Woman.code == normalize_code(code))).scalar_one_or_none()
+    if w is None:
+        raise OpError("not_found", "No active record for this code (it may have been withdrawn).", 404)
+    if actor.role == "asha" and w.asha_id != actor.id:
+        raise OpError("forbidden", "This woman is not on your list.", 403)
+    if actor.role == "officer" and w.phc_id != actor.phc_id:
+        raise OpError("forbidden", "Outside your PHC.", 403)
+    return w
+
+
+def withdraw_consent(db: Session, actor: User | None, woman: Woman, via: str) -> dict:
+    """Erase everything about her. Only a pseudonymous proof-of-consent record and an audit entry
+    (which contains no personal data) remain."""
+    h = subject_hash(woman.code)
+    n_visits = len(woman.visits)
+    db.execute(delete(SmsMessage).where(SmsMessage.subject_hash == h))
+    db.add(ConsentRecord(subject_hash=h, event="withdrawn", method=via, language=woman.consent_language,
+                         recorded_by_id=actor.id if actor else None))
+    audit.log(db, actor, "consent_withdrawn", "woman", h, {"via": via, "visits_erased": n_visits})
+    db.delete(woman)  # ORM cascade removes visits and their referrals
+    db.flush()
+    return {"erased": True, "visits_erased": n_visits}
+
+
+# ----------------------------------------------------------------------------------------- visits
+def _next_visit_due(visit_date: datetime, level: str, uncertain: bool, weeks: int | None) -> datetime:
+    if level == "high" or uncertain:
+        days = 1
+    elif level == "watch" or (weeks is not None and weeks >= 36):
+        days = 7
+    elif weeks is not None and weeks >= 28:
+        days = 14
+    else:
+        days = 28
+    return visit_date + timedelta(days=days)
+
+
+def record_visit(db: Session, actor: User, op: dict) -> tuple[Visit, bool]:
+    if actor.role != "asha":
+        raise OpError("forbidden", "Only an ASHA can record a visit.", 403)
+    existing = db.execute(select(Visit).where(Visit.client_uuid == op["client_uuid"])).scalar_one_or_none()
+    if existing:
+        if existing.asha_id != actor.id:
+            raise OpError("forbidden", "This record belongs to another ASHA.", 403)
+        return existing, False
+
+    woman = find_woman(db, actor, op.get("woman_code", ""))
+    now = utcnow()
+    captured = _parse_dt(op.get("captured_at"), now)
+    visit_date = min(_parse_dt(op.get("visit_date"), captured), now + timedelta(days=1))
+    symptoms = [s for s in (op.get("symptoms") or []) if isinstance(s, str)]
+    via = op.get("entered_via") if op.get("entered_via") in ("app", "voice", "sms") else "app"
+    readback = bool(op.get("readback_confirmed", True))
+
+    def _int(x):
+        return int(x) if isinstance(x, (int, float)) and not isinstance(x, bool) else None
+
+    weeks, sys_, dia = _int(op.get("weeks")), _int(op.get("bp_sys")), _int(op.get("bp_dia"))
+    hb = float(op["hb"]) if isinstance(op.get("hb"), (int, float)) and not isinstance(op.get("hb"), bool) else None
+
+    a = assess(woman.age, weeks, sys_, dia, hb, symptoms, entered_via=via, readback_confirmed=readback)
+    prob = ml_assist.probability(woman.age, weeks, sys_, dia, hb, symptoms)
+    if prob is not None and prob >= 0.5 and a.level == "low":
+        # the model may only raise concern: send to a human, never downgrade a rule result
+        a.reasons.append({"code": "model_flag", "points": 0, "severity": "info", "params": {"p": round(prob, 2)}})
+        a.uncertain, a.needs_officer = True, True
+        a.advice = "wait_officer" if a.advice == "routine" else a.advice
+
+    # Trajectory check against prior visit (surfaces rapid deterioration without mutating pure assess())
+    prev = db.execute(
+        select(Visit).where(Visit.woman_id == woman.id, Visit.visit_date < visit_date).order_by(Visit.visit_date.desc()).limit(1)
+    ).scalar_one_or_none()
+    if prev is not None:
+        if sys_ is not None and prev.bp_sys is not None and (
+            sys_ - prev.bp_sys >= 30 or (dia is not None and prev.bp_dia is not None and dia - prev.bp_dia >= 15)
+        ):
+            a.reasons.append({"code": "trend_bp_jump", "points": 0, "severity": "watch",
+                              "params": {"prev_sys": prev.bp_sys, "prev_dia": prev.bp_dia, "sys": sys_, "dia": dia}})
+        if hb is not None and prev.hb is not None and (prev.hb - hb >= 1.5):
+            a.reasons.append({"code": "trend_hb_drop", "points": 0, "severity": "watch",
+                              "params": {"prev_hb": prev.hb, "hb": hb}})
+    if woman.high_risk_history:
+        a.reasons.append({"code": "high_risk_history", "points": 0, "severity": "info", "params": {}})
+
+    v = Visit(
+        client_uuid=op["client_uuid"], woman_id=woman.id, asha_id=actor.id, visit_date=visit_date, captured_at=captured,
+        weeks=weeks, bp_sys=sys_, bp_dia=dia, hb=hb, symptoms=sorted(set(symptoms)), entered_via=via,
+        readback_confirmed=readback, assisted=bool(op.get("assisted")), risk_level=a.level, risk_score=a.score,
+        confidence=a.confidence, uncertain=a.uncertain, critical=a.critical, reasons=a.reasons, advice=a.advice,
+        engine_version=a.version + ("+model" if prob is not None else ""),
+    )
+    db.add(v)
+    db.flush()
+    if woman.last_visit_at is None or visit_date >= woman.last_visit_at:
+        woman.last_visit_at, woman.last_level, woman.last_uncertain = visit_date, a.level, a.uncertain
+        woman.next_visit_due = _next_visit_due(visit_date, a.level, a.uncertain, weeks)
+
+    h = subject_hash(woman.code)
+    audit.log(db, actor, "visit_recorded", "visit", h,
+              {"level": a.level, "score": a.score, "confidence": a.confidence, "uncertain": a.uncertain,
+               "via": via, "engine": v.engine_version, "late_sync_min": int((now - captured).total_seconds() // 60)})
+
+    if a.needs_officer:
+        ref = Referral(visit_id=v.id, woman_id=woman.id, phc_id=woman.phc_id, due_at=now + timedelta(minutes=get_settings().sla_minutes))
+        db.add(ref)
+        db.flush()
+        audit.log(db, None, "referral_opened", "referral", h, {"referral_id": ref.id, "reason": "critical" if a.critical else ("high" if a.level == "high" else "uncertain")})
+        queue_sms(db, decrypt(woman.phone_enc), render("under_review", woman.consent_language, code=woman.code), "under_review", h)
+        if a.critical:
+            amb = ambulance.prompt_108(True)
+            audit.log(db, None, "ambulance_prompted", "visit", h, {"number": amb["number"], "auto_dispatch": False})
+            queue_sms(db, decrypt(woman.phone_enc), render("call_108", woman.consent_language, code=woman.code), "call_108", h)
+    return v, True
+
+
+# ------------------------------------------------------------------------------------- referrals
+def decide_referral(db: Session, officer: User, referral_id: int, decision: str, note: str) -> Referral:
+    if officer.role not in ("officer", "admin"):
+        raise OpError("forbidden", "Only a PHC officer can decide a referral.", 403)
+    ref = db.get(Referral, referral_id)
+    if ref is None or (officer.role == "officer" and ref.phc_id != officer.phc_id):
+        raise OpError("not_found", "Referral not found.", 404)
+    if ref.status != "pending":
+        raise OpError("already_decided", f"Already {ref.status}.", 409)
+    note = (note or "").strip()
+    if decision not in ("approve", "reject"):
+        raise OpError("validation", "Decision must be approve or reject.")
+    if decision == "reject" and len(note) < 3:
+        raise OpError("validation", "Please write a short reason for not referring.")
+
+    w, v, h = ref.woman, ref.visit, subject_hash(ref.woman.code)
+    phc_row = db.get(PHC, ref.phc_id)
+    facility = phc_row.name if phc_row else "PHC"
+    ref.decided_at, ref.decided_by_id, ref.decision_note = utcnow(), officer.id, note[:500]
+    asha = w.asha
+    if decision == "approve":
+        ref.status = "approved"
+        ref.outcome = "awaiting_arrival"
+        ref.external_ref = phc.submit_referral({
+            "referral_id": ref.id,
+            "woman_code": w.code,
+            "critical": v.critical,
+            "bp_sys": v.bp_sys,
+            "bp_dia": v.bp_dia,
+            "hb": v.hb,
+            "note": ref.decision_note,
+        })
+        queue_sms(db, decrypt(w.phone_enc), render("referred", w.consent_language, code=w.code, facility=facility), "referred", h)
+        queue_sms(db, decrypt(asha.phone_enc), render("asha_referred", asha.language, code=w.code, facility=facility), "asha_referred", h)
+    else:
+        ref.status = "rejected"
+        queue_sms(db, decrypt(w.phone_enc), render("reviewed", w.consent_language, code=w.code), "reviewed", h)
+        queue_sms(db, decrypt(asha.phone_enc), render("asha_reviewed", asha.language, code=w.code, note=note[:60]), "asha_reviewed", h)
+    audit.log(db, officer, "referral_" + ref.status, "referral", h,
+              {"referral_id": ref.id, "minutes_to_decide": int((ref.decided_at - ref.created_at).total_seconds() // 60), "note_len": len(note)})
+    return ref
+
+
+def record_referral_outcome(db: Session, actor: User, referral_id: int, outcome: str, note: str = "") -> Referral:
+    ref = db.get(Referral, referral_id)
+    if ref is None:
+        raise OpError("not_found", "Referral not found.", 404)
+    if actor.role == "officer" and ref.phc_id != actor.phc_id:
+        raise OpError("not_found", "Referral not found.", 404)
+    if actor.role == "asha":
+        if ref.woman.asha_id != actor.id:
+            raise OpError("forbidden", "This referral does not belong to your list.", 403)
+        if outcome not in ("arrived", "referred_fru", "delivered"):
+            raise OpError("forbidden", "ASHAs can mark arrived, referred to FRU, or delivered.", 403)
+    elif actor.role not in ("officer", "admin"):
+        raise OpError("forbidden", "Not allowed.", 403)
+
+    if ref.status != "approved":
+        raise OpError("not_approved", "Outcome can only be recorded for an approved referral.", 409)
+
+    ref.outcome = outcome
+    ref.outcome_note = (note or "").strip()[:500]
+    ref.outcome_at = utcnow()
+    ref.outcome_by_id = actor.id
+    h = subject_hash(ref.woman.code)
+    audit.log(db, actor, "referral_outcome", "referral", h, {"referral_id": ref.id, "outcome": outcome})
+    return ref
+
+
+def escalate_overdue(db: Session) -> int:
+    now = utcnow()
+    q = select(Referral).where(Referral.status == "pending", Referral.escalated_at.is_(None), Referral.due_at <= now)
+    if _is_pg(db):
+        q = q.with_for_update(skip_locked=True)
+    rows = db.execute(q).scalars().all()
+    for ref in rows:
+        w, h = ref.woman, subject_hash(ref.woman.code)
+        ref.escalated_at = now
+        minutes = get_settings().sla_minutes
+        queue_sms(db, decrypt(w.asha.phone_enc), render("asha_escalated", w.asha.language, code=w.code), "asha_escalated", h)
+        phc_row = db.get(PHC, ref.phc_id)
+        if phc_row and phc_row.coordinator_phone_enc:
+            queue_sms(db, decrypt(phc_row.coordinator_phone_enc),
+                      render("coordinator_escalated", "en", code=w.code, phc=phc_row.name, minutes=minutes), "coordinator_escalated", h)
+        audit.log(db, None, "referral_escalated", "referral", h, {"referral_id": ref.id, "sla_minutes": minutes})
+    return len(rows)
