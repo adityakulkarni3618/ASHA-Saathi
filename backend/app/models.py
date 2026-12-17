@@ -1,0 +1,172 @@
+from datetime import datetime
+
+from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from .db import Base, utcnow
+
+
+class PHC(Base):
+    __tablename__ = "phcs"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(120))
+    block: Mapped[str] = mapped_column(String(80), default="")
+    district: Mapped[str] = mapped_column(String(80), default="")
+    coordinator_name: Mapped[str] = mapped_column(String(120), default="")
+    coordinator_phone_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class Village(Base):
+    __tablename__ = "villages"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(120))
+    phc_id: Mapped[int] = mapped_column(ForeignKey("phcs.id"))
+
+
+class User(Base):
+    __tablename__ = "users"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    username: Mapped[str] = mapped_column(String(60), unique=True, index=True)
+    password_hash: Mapped[str] = mapped_column(String(300))
+    full_name: Mapped[str] = mapped_column(String(120))
+    role: Mapped[str] = mapped_column(String(20))  # asha | officer | admin
+    phc_id: Mapped[int | None] = mapped_column(ForeignKey("phcs.id"), nullable=True)
+    phone_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
+    phone_hash: Mapped[str | None] = mapped_column(String(40), nullable=True, index=True)
+    language: Mapped[str] = mapped_column(String(4), default="mr")
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class Woman(Base):
+    __tablename__ = "women"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    client_uuid: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    code: Mapped[str] = mapped_column(String(8), unique=True, index=True)
+    asha_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    phc_id: Mapped[int] = mapped_column(ForeignKey("phcs.id"), index=True)
+    village_id: Mapped[int | None] = mapped_column(ForeignKey("villages.id"), nullable=True)
+    display_name: Mapped[str] = mapped_column(String(80))  # first name or nickname only
+    age: Mapped[int] = mapped_column(Integer)
+    phone_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
+    phone_hash: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    abha_ref: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    consent_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    consent_method: Mapped[str] = mapped_column(String(20), default="spoken")
+    consent_language: Mapped[str] = mapped_column(String(4), default="mr")
+    assisted: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    last_visit_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    last_level: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    last_uncertain: Mapped[bool] = mapped_column(Boolean, default=False)
+    next_visit_due: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    gravida: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    high_risk_history: Mapped[bool] = mapped_column(Boolean, default=False)
+
+    visits: Mapped[list["Visit"]] = relationship(
+        back_populates="woman", cascade="all, delete-orphan", order_by="Visit.visit_date.desc()"
+    )
+    village: Mapped["Village | None"] = relationship()
+    asha: Mapped["User"] = relationship(foreign_keys=[asha_id])
+
+
+class Visit(Base):
+    __tablename__ = "visits"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    client_uuid: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    woman_id: Mapped[int] = mapped_column(ForeignKey("women.id", ondelete="CASCADE"), index=True)
+    asha_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    visit_date: Mapped[datetime] = mapped_column(DateTime)
+    captured_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    synced_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    weeks: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    bp_sys: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    bp_dia: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    hb: Mapped[float | None] = mapped_column(Float, nullable=True)
+    symptoms: Mapped[list] = mapped_column(JSON, default=list)
+    entered_via: Mapped[str] = mapped_column(String(10), default="app")  # app | voice | sms
+    readback_confirmed: Mapped[bool] = mapped_column(Boolean, default=True)
+    assisted: Mapped[bool] = mapped_column(Boolean, default=False)
+
+    risk_level: Mapped[str] = mapped_column(String(10))
+    risk_score: Mapped[int] = mapped_column(Integer)
+    confidence: Mapped[int] = mapped_column(Integer)  # 0-100
+    uncertain: Mapped[bool] = mapped_column(Boolean, default=False)
+    critical: Mapped[bool] = mapped_column(Boolean, default=False)
+    reasons: Mapped[list] = mapped_column(JSON, default=list)
+    advice: Mapped[str] = mapped_column(String(30), default="routine")
+    engine_version: Mapped[str] = mapped_column(String(20), default="")
+
+    woman: Mapped["Woman"] = relationship(back_populates="visits")
+    referral: Mapped["Referral | None"] = relationship(
+        back_populates="visit", cascade="all, delete-orphan", uselist=False
+    )
+
+
+class Referral(Base):
+    __tablename__ = "referrals"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    visit_id: Mapped[int] = mapped_column(ForeignKey("visits.id", ondelete="CASCADE"), unique=True)
+    woman_id: Mapped[int] = mapped_column(ForeignKey("women.id", ondelete="CASCADE"), index=True)
+    phc_id: Mapped[int] = mapped_column(ForeignKey("phcs.id"), index=True)
+    status: Mapped[str] = mapped_column(String(12), default="pending")  # pending | approved | rejected
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    due_at: Mapped[datetime] = mapped_column(DateTime)
+    escalated_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    decided_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    decision_note: Mapped[str] = mapped_column(Text, default="")
+    external_ref: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    outcome: Mapped[str | None] = mapped_column(String(24), nullable=True)  # awaiting_arrival | arrived | treated_phc | referred_fru | delivered | lost_to_followup
+    outcome_note: Mapped[str] = mapped_column(Text, default="")
+    outcome_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    outcome_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+
+    visit: Mapped["Visit"] = relationship(back_populates="referral")
+    woman: Mapped["Woman"] = relationship()
+
+
+class ConsentRecord(Base):
+    """Evidence of consent. Deliberately has no foreign key to the woman: when she withdraws, her
+    data is erased but proof that consent was given and later withdrawn stays, pseudonymised."""
+
+    __tablename__ = "consent_records"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    subject_hash: Mapped[str] = mapped_column(String(40), index=True)
+    event: Mapped[str] = mapped_column(String(12))  # given | withdrawn
+    method: Mapped[str] = mapped_column(String(20), default="")
+    language: Mapped[str] = mapped_column(String(4), default="")
+    read_back_confirmed: Mapped[bool] = mapped_column(Boolean, default=False)
+    recorded_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class SmsMessage(Base):
+    __tablename__ = "sms_outbox"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    to_enc: Mapped[str] = mapped_column(Text)
+    to_masked: Mapped[str] = mapped_column(String(20))
+    body: Mapped[str] = mapped_column(Text)
+    purpose: Mapped[str] = mapped_column(String(30))
+    subject_hash: Mapped[str | None] = mapped_column(String(40), nullable=True, index=True)
+    status: Mapped[str] = mapped_column(String(10), default="queued")  # queued | sent | failed
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    provider_ref: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class AuditLog(Base):
+    """Append-only, hash-chained. details must never contain personal data."""
+
+    __tablename__ = "audit_log"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    ts: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    actor_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    actor_role: Mapped[str] = mapped_column(String(20), default="system")
+    action: Mapped[str] = mapped_column(String(40), index=True)
+    entity: Mapped[str] = mapped_column(String(30), default="")
+    entity_ref: Mapped[str] = mapped_column(String(40), default="")
+    details: Mapped[dict] = mapped_column(JSON, default=dict)
+    prev_hash: Mapped[str] = mapped_column(String(64), default="")
+    hash: Mapped[str] = mapped_column(String(64), default="")
