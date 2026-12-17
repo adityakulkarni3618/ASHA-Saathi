@@ -1,0 +1,29 @@
+# API
+
+Interactive docs at `/docs` (OpenAPI). Summary:
+
+| Method & path | Who | Purpose |
+|---|---|---|
+| `POST /api/auth/login` · `GET /api/auth/me` · `POST /api/auth/password` | all | sign in; current user; change password |
+| `GET /api/bootstrap` | ASHA | her women + villages for offline use |
+| `POST /api/sync` | ASHA | idempotent batch: `create_woman`, `create_visit`, `withdraw_consent` |
+| `GET /api/women`, `/api/women/{code}` | ASHA | her women |
+| `POST /api/voice/parse` | ASHA | dictation → fields + read-back text |
+| `POST /api/voice/transcribe` | ASHA | optional server Whisper |
+| `GET /api/integrations/abdm/lookup` | ASHA | ABDM lookup (mock or sandbox) |
+| `GET /api/referrals?status=` · `POST /api/referrals/{id}/decision` | officer/admin | review queue; approve or reject |
+| `POST /api/referrals/{id}/outcome` | ASHA/officer/admin | close the referral loop (`arrived`, `treated_phc`, `referred_fru`, `delivered`, `lost_to_followup`) |
+| `GET /api/watchlist` · `/api/stats` | officer/admin | follow-up list; programme numbers |
+| `GET /api/audit` · `/api/audit/verify` | officer/admin | audit trail; chain check |
+| `GET /api/outbox` · `POST /api/sla/run` | admin | SMS outbox; run escalation now |
+| `GET/POST /api/admin/users`, `/villages`, `/phcs` | admin | manage ASHAs, officers, and villages |
+| `GET /api/admin/export/referrals.csv`, `/audit.csv` | officer/admin | de-identified CSV exports |
+| `GET /api/public/status/{code}` | anyone | one status word |
+| `POST /api/sms/inbound` | SMS gateway (secret header) | `VISIT` / `STATUS` / `WITHDRAW` |
+| `GET /healthz` · `GET /readyz` | ops | liveness; DB readiness |
+
+`create_woman` example:
+```json
+{"ops":[{"op":"create_woman","client_uuid":"<uuid>","code":"K7M2Q9XD","display_name":"Sunita","age":24,
+"village_id":1,"consent":{"given":true,"method":"spoken","language":"mr","read_back_confirmed":true}}]}
+```

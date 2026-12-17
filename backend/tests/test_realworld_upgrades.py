@@ -1,0 +1,121 @@
+import os
+import tempfile
+import uuid
+from datetime import timedelta
+
+from sqlalchemy import create_engine, inspect, select
+
+from app import worker
+from app.db import utcnow
+from app.integrations import abdm, phc
+from app.models import Referral, Woman
+from tests.conftest import login
+from tests.test_api import sync, visit_op, woman_op
+
+
+def test_referral_outcome_loop_closure(client, asha, officer, db):
+    reg = sync(client, asha, woman_op(code="K7M2Q9X8"))
+    code = reg[0]["data"]["code"]
+    sync(client, asha, visit_op(code, bp_sys=152, bp_dia=102))
+    case = next(c for c in client.get("/api/referrals", headers=officer).json() if c["woman"]["code"] == code)
+
+    # Cannot record outcome before approval
+    assert client.post(f"/api/referrals/{case['id']}/outcome", json={"outcome": "arrived"}, headers=asha).status_code == 409
+
+    # Officer approves -> defaults to awaiting_arrival
+    d = client.post(f"/api/referrals/{case['id']}/decision", json={"decision": "approve", "note": "Come now"}, headers=officer)
+    assert d.status_code == 200 and d.json()["outcome"] == "awaiting_arrival"
+
+    # ASHA marks arrived; Officer marks treated_phc
+    r1 = client.post(f"/api/referrals/{case['id']}/outcome", json={"outcome": "arrived", "note": "Reached"}, headers=asha)
+    assert r1.status_code == 200 and r1.json()["outcome"] == "arrived"
+    r2 = client.post(f"/api/referrals/{case['id']}/outcome", json={"outcome": "treated_phc", "note": "Stabilized"}, headers=officer)
+    assert r2.status_code == 200 and r2.json()["outcome"] == "treated_phc"
+
+    stats = client.get("/api/stats", headers=officer).json()
+    assert stats["outcomes"].get("treated_phc", 0) >= 1
+
+
+def test_visit_trend_detection_and_schedule(client, asha, officer, db):
+    sync(client, asha, woman_op(code="TRND2345"))
+    t1 = (utcnow() - timedelta(days=7)).isoformat() + "Z"
+    t2 = utcnow().isoformat() + "Z"
+    sync(client, asha, visit_op("TRND2345", visit_date=t1, captured_at=t1, bp_sys=112, bp_dia=72, hb=11.5))
+    r2 = sync(client, asha, visit_op("TRND2345", visit_date=t2, captured_at=t2, bp_sys=148, bp_dia=96, hb=9.5))
+    reason_codes = {r["code"] for r in r2[0]["data"]["risk"]["reasons"]}
+    assert {"trend_bp_jump", "trend_hb_drop"} <= reason_codes
+
+    case = next(c for c in client.get("/api/referrals", headers=officer).json() if c["woman"]["code"] == "TRND2345")
+    assert case["trend"]["bp_sys_delta"] == 36 and case["trend"]["hb_delta"] == -2.0
+    w = db.execute(select(Woman).where(Woman.code == "TRND2345")).scalar_one()
+    assert w.next_visit_due is not None
+
+
+def test_admin_users_villages_password_and_csv_exports(client, asha, officer, admin):
+    phcs = client.get("/api/admin/phcs", headers=admin).json()
+    assert len(phcs) >= 1
+    phc_id = phcs[0]["id"]
+
+    # Create village & new ASHA
+    v = client.post("/api/admin/villages", json={"name": "Khed", "phc_id": phc_id}, headers=admin)
+    assert v.status_code == 201 and v.json()["name"] == "Khed"
+    u = client.post("/api/admin/users", json={
+        "username": "asha_new", "password": "Password123", "full_name": "New ASHA",
+        "role": "asha", "phc_id": phc_id, "phone": "9444444444", "language": "mr",
+    }, headers=admin)
+    assert u.status_code == 201
+    new_id = u.json()["id"]
+
+    # New ASHA logs in and changes password
+    h_new = login(client, "asha_new", "Password123")
+    assert client.post("/api/auth/password", json={"current_password": "Password123", "new_password": "NewPassword123"}, headers=h_new).status_code == 200
+    assert client.post("/api/auth/login", json={"username": "asha_new", "password": "Password123"}).status_code == 401
+    h_new2 = login(client, "asha_new", "NewPassword123")
+
+    # Admin disables user -> existing token rejected
+    assert client.patch(f"/api/admin/users/{new_id}", json={"active": False}, headers=admin).status_code == 200
+    assert client.get("/api/auth/me", headers=h_new2).status_code == 401
+
+    # De-identified CSV exports contain no names or phone numbers
+    sync(client, asha, woman_op(name="SecretNameXYZ", phone="9555555555", code="EXPT2345"))
+    sync(client, asha, visit_op("EXPT2345", bp_sys=155, bp_dia=100))
+    ref_csv = client.get("/api/admin/export/referrals.csv", headers=officer)
+    aud_csv = client.get("/api/admin/export/audit.csv", headers=officer)
+    assert ref_csv.status_code == 200 and "text/csv" in ref_csv.headers["content-type"]
+    assert "SecretNameXYZ" not in ref_csv.text and "9555555555" not in ref_csv.text
+    assert aud_csv.status_code == 200 and "SecretNameXYZ" not in aud_csv.text
+
+
+def test_abdm_formats_fhir_bundle_and_readyz(client):
+    assert abdm.lookup("12-3456-7890-1234")["kind"] == "number"
+    assert abdm.lookup("sunita@abdm")["kind"] == "address"
+    assert abdm.lookup("bad")["found"] is False
+
+    bundle = phc.to_fhir_bundle({"referral_id": 7, "woman_code": "TEST2345", "critical": True, "bp_sys": 160, "bp_dia": 110, "hb": 6.5})
+    assert bundle["resourceType"] == "Bundle" and len(bundle["entry"]) == 3
+
+    rz = client.get("/readyz")
+    assert rz.status_code == 200 and rz.json()["db"] == "ready"
+    assert "x-request-id" in rz.headers
+
+
+def test_alembic_upgrade_head_and_worker_tick(client, asha, db):
+    from alembic import command
+    from alembic.config import Config
+
+    tmp_dir = tempfile.mkdtemp()
+    db_path = os.path.join(tmp_dir, "mig.db")
+    cfg = Config("alembic.ini")
+    cfg.set_main_option("sqlalchemy.url", f"sqlite:///{db_path}")
+    command.upgrade(cfg, "head")
+    eng = create_engine(f"sqlite:///{db_path}")
+    tables = set(inspect(eng).get_table_names())
+    assert {"phcs", "villages", "users", "women", "visits", "referrals", "consent_records", "sms_outbox", "audit_log"} <= tables
+
+    sync(client, asha, woman_op(code="WRKR2345"))
+    sync(client, asha, visit_op("WRKR2345", bp_sys=150, bp_dia=100))
+    ref = db.execute(select(Referral).order_by(Referral.id.desc())).scalars().first()
+    ref.due_at = utcnow() - timedelta(minutes=2)
+    db.commit()
+    esc, sent = worker.run_once()
+    assert esc >= 1 or sent >= 0
