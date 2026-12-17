@@ -1,0 +1,32 @@
+# Production-style local stack: app + PostgreSQL + standalone SLA/SMS worker.
+#   docker compose up --build   ->   http://localhost:8000
+services:
+  db:
+    image: postgres:16-alpine
+    environment: { POSTGRES_USER: asha, POSTGRES_PASSWORD: asha, POSTGRES_DB: asha }
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U asha"], interval: 5s, retries: 10 }
+  app:
+    build: .
+    depends_on: { db: { condition: service_healthy } }
+    ports: ["8000:8000"]
+    environment:
+      ENVIRONMENT: development
+      DATABASE_URL: postgresql+psycopg2://asha:asha@db:5432/asha
+      SECRET_KEY: demo-only-secret-key-change-me-0123456789
+      AUTO_MIGRATE: "false"
+      RUN_BACKGROUND_WORKER: "false"  # handled by the dedicated worker container below
+      SEED_ON_START: "true"           # synthetic demo data; set to false for a real deployment
+      SMS_WEBHOOK_SECRET: demo-hook
+  worker:
+    build: .
+    depends_on:
+      db: { condition: service_healthy }
+      app: { condition: service_started }
+    command: ["python", "-m", "app.worker"]
+    environment:
+      ENVIRONMENT: development
+      DATABASE_URL: postgresql+psycopg2://asha:asha@db:5432/asha
+      SECRET_KEY: demo-only-secret-key-change-me-0123456789
+      SMS_PROVIDER: mock
+volumes: { pgdata: {} }

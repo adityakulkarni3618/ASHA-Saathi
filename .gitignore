@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+.env
+*.db
+*.db-wal
+*.db-shm
+backend/ml/model.joblib
+.pytest_cache/
+node_modules/
+.DS_Store
