@@ -1,0 +1,175 @@
+// Offline-first data layer. Every change is written to the phone first, then replayed to the
+// server with a client-generated UUID until acknowledged. The server treats a repeated UUID as
+// "already done", so retries after a dropped connection can never duplicate or lose a request.
+import { api, ApiError, getSession } from "./api.js";
+import { queueAll, queuePut, queueDel, womenAll, womanPut, womanGet, womanDel, womenReplace, kvGet, kvSet } from "./db.js";
+import { assess } from "./risk.js";
+
+export const bus = new EventTarget();
+const emit = () => bus.dispatchEvent(new Event("change"));
+export const state = { online: navigator.onLine, syncing: false, pending: 0, failed: 0, lastSync: null };
+let seq = Date.now();
+let timer = null;
+
+export const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => { const r = (Math.random() * 16) | 0; return (c === "x" ? r : (r & 3) | 8).toString(16); }));
+const ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+export function newCode() {
+  const a = new Uint8Array(8);
+  crypto.getRandomValues(a);
+  return [...a].map((n) => ALPHABET[n % ALPHABET.length]).join("");
+}
+export const prettyCode = (c) => (c ? c.slice(0, 4) + "-" + c.slice(4) : "");
+
+function nextVisitDue(nowIso, level, uncertain, weeks) {
+  const days = level === "high" || uncertain ? 1 : level === "watch" || (weeks != null && weeks >= 36) ? 7 : weeks != null && weeks >= 28 ? 14 : 28;
+  return new Date(new Date(nowIso).getTime() + days * 86400000).toISOString();
+}
+
+export async function refreshCounts() {
+  const q = await queueAll();
+  state.pending = q.filter((i) => i.status === "pending").length;
+  state.failed = q.filter((i) => i.status === "failed").length;
+  state.lastSync = (await kvGet("lastSync")) || null;
+  emit();
+}
+
+async function enqueue(op, local = null) {
+  await queuePut({ id: op.client_uuid, seq: ++seq, op, local, status: "pending", error: null, tries: 0, created: Date.now() });
+  await refreshCounts();
+  syncSoon();
+}
+
+// ---- local mutations ---------------------------------------------------------------------------
+export async function registerWoman({ display_name, age, village_id, villageName, phone, abha_ref, gravida, high_risk_history, consent }) {
+  const op = { op: "create_woman", client_uuid: uuid(), code: newCode(), display_name, age, village_id: village_id || null, phone: phone || null, abha_ref: abha_ref || null,
+    gravida: gravida || null, high_risk_history: !!high_risk_history, consent };
+  await womanPut({ code: op.code, client_uuid: op.client_uuid, display_name, age, village: villageName || null, village_id: op.village_id, has_phone: !!phone,
+    gravida: op.gravida, high_risk_history: op.high_risk_history,
+    consent_language: consent.language, last_level: null, last_uncertain: false, last_visit_at: null, next_visit_due: null, overdue_days: null, status: "Registered", visits: [], local: true });
+  await enqueue(op);
+  return op;
+}
+
+export async function recordVisit(code, v) {
+  const woman = await womanGet(code);
+  const now = new Date().toISOString();
+  const risk = assess({ age: woman.age, weeks: v.weeks, bp_sys: v.bp_sys, bp_dia: v.bp_dia, hb: v.hb, symptoms: v.symptoms, entered_via: v.entered_via, readback_confirmed: v.readback_confirmed });
+  const op = { op: "create_visit", client_uuid: uuid(), woman_code: code, visit_date: now, captured_at: now, weeks: v.weeks ?? null, bp_sys: v.bp_sys ?? null, bp_dia: v.bp_dia ?? null,
+    hb: v.hb ?? null, symptoms: v.symptoms || [], entered_via: v.entered_via || "app", readback_confirmed: v.readback_confirmed ?? true, assisted: !!v.assisted };
+  const local = { client_uuid: op.client_uuid, visit_date: now, weeks: op.weeks, bp_sys: op.bp_sys, bp_dia: op.bp_dia, hb: op.hb, symptoms: op.symptoms, risk, referral: null, state: "queued" };
+  woman.visits = [local, ...woman.visits];
+  woman.last_level = risk.level; woman.last_uncertain = risk.uncertain; woman.last_visit_at = now;
+  woman.next_visit_due = nextVisitDue(now, risk.level, risk.uncertain, op.weeks);
+  woman.overdue_days = null;
+  woman.status = risk.needs_officer ? "Under review" : "Received";
+  await womanPut(woman);
+  await enqueue(op, local);
+  return { op, risk, local };
+}
+
+export async function withdrawWoman(code) {
+  await enqueue({ op: "withdraw_consent", client_uuid: uuid(), woman_code: code, via: "asha" });
+  await womanDel(code); // gone from this phone at once; the server erases when it gets the request
+  // drop anything still queued for her: no point sending data she has taken back
+  for (const item of await queueAll()) if (item.op.op !== "withdraw_consent" && (item.op.code === code || item.op.woman_code === code)) await queueDel(item.id);
+  await refreshCounts();
+}
+
+// ---- replay ------------------------------------------------------------------------------------
+export function syncSoon(ms = 300) { clearTimeout(timer); timer = setTimeout(syncNow, ms); }
+
+export async function syncNow() {
+  if (state.syncing || !navigator.onLine || !getSession()) return;
+  const items = (await queueAll()).filter((i) => i.status === "pending");
+  if (!items.length) { await refreshFromServer(); return; }
+  state.syncing = true; emit();
+  try {
+    const res = await api("/api/sync", { method: "POST", body: { ops: items.slice(0, 200).map((i) => i.op) } });
+    for (const r of res.results) {
+      const item = items.find((i) => i.id === r.client_uuid);
+      if (!item) continue;
+      if (r.status === "ok" || r.status === "duplicate") {
+        await queueDel(item.id);
+        if (item.op.op === "create_woman" && r.data?.code_changed) await renameCode(item.op.code, r.data.code);
+      } else {
+        item.status = "failed"; item.error = r.detail || r.error; item.errorCode = r.error; item.tries++;
+        await queuePut(item);
+      }
+    }
+    await kvSet("lastSync", new Date().toISOString());
+    await refreshFromServer();
+  } catch (e) {
+    if (!(e instanceof ApiError) || !e.network) console.warn("sync failed", e);
+    schedule();
+  } finally {
+    state.syncing = false;
+    await refreshCounts();
+  }
+}
+
+async function renameCode(oldCode, newCode_) {
+  const w = await womanGet(oldCode);
+  if (w) { await womanDel(oldCode); w.code = newCode_; await womanPut(w); }
+  for (const item of await queueAll()) if (item.op.woman_code === oldCode) { item.op.woman_code = newCode_; await queuePut(item); }
+}
+
+function schedule() { clearTimeout(timer); timer = setTimeout(syncNow, 30000); } // keep trying while anything is waiting
+
+export async function retryFailed() {
+  for (const i of await queueAll()) if (i.status === "failed") { i.status = "pending"; i.error = null; await queuePut(i); }
+  await refreshCounts();
+  syncSoon(0);
+}
+export async function dismissItem(id) {
+  const items = await queueAll();
+  const item = items.find((i) => i.id === id);
+  if (item?.op.op === "create_woman") await womanDel(item.op.code);
+  await queueDel(id);
+  await refreshCounts();
+}
+
+// Pull the authoritative list from the server and layer anything still waiting on top of it.
+let refreshing = null;
+export function refreshFromServer() {
+  // one refresh at a time; concurrent callers share the same run
+  return (refreshing ||= doRefresh().finally(() => { refreshing = null; }));
+}
+async function doRefresh() {
+  if (!navigator.onLine || !getSession() || getSession().user.role !== "asha") { await refreshCounts(); return; }
+  try {
+    const data = await api("/api/bootstrap");
+    await kvSet("villages", data.villages);
+    const queue = await queueAll();
+    const withdrawing = new Set(queue.filter((i) => i.op.op === "withdraw_consent").map((i) => i.op.woman_code));
+    const serverWomen = data.women.filter((w) => !withdrawing.has(w.code)).map((w) => ({ ...w, local: false, visits: w.visits.map((v) => ({ ...v, state: "sent" })) }));
+    const byUuid = new Map(serverWomen.map((w) => [w.client_uuid, w]));
+    const byCode = new Map(serverWomen.map((w) => [w.code, w]));
+    const local = new Map((await womenAll()).map((w) => [w.code, w]));
+    for (const item of queue) {
+      if (item.op.op === "create_woman" && !byUuid.has(item.op.client_uuid) && local.has(item.op.code)) serverWomen.push(local.get(item.op.code));
+    }
+    for (const item of queue) {
+      if (item.op.op !== "create_visit" || !item.local) continue;
+      const w = byCode.get(item.op.woman_code) || serverWomen.find((x) => x.code === item.op.woman_code);
+      if (w && !w.visits.some((v) => v.client_uuid === item.id)) {
+        w.visits = [item.local, ...w.visits];
+        w.last_level = item.local.risk.level; w.last_uncertain = item.local.risk.uncertain; w.last_visit_at = item.local.visit_date;
+        w.status = item.local.risk.needs_officer ? "Under review" : "Received";
+      }
+    }
+    await womenReplace(serverWomen);
+    bus.dispatchEvent(new Event("data"));
+    await kvSet("lastSync", new Date().toISOString());
+  } catch (e) {
+    if (!(e instanceof ApiError && e.network)) console.warn("refresh failed", e);
+  }
+  await refreshCounts();
+}
+
+export function startSync() {
+  window.addEventListener("online", () => { state.online = true; emit(); syncSoon(500); });
+  window.addEventListener("offline", () => { state.online = false; emit(); });
+  setInterval(() => { if (state.pending && navigator.onLine) syncNow(); }, 30000);
+  refreshCounts();
+  syncSoon(200);
+}

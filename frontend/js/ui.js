@@ -1,0 +1,109 @@
+// Small DOM helpers. All text goes through text nodes, never innerHTML, so nothing a user or the
+// server sends can inject markup.
+import { t, reasonText, getLang } from "./i18n.js";
+
+export function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k === "class") el.className = v;
+    else if (k === "dataset") Object.assign(el.dataset, v);
+    else if (k.startsWith("on") && typeof v === "function") el.addEventListener(k.slice(2), v);
+    else if (k === "value") el.value = v;
+    else if (v === true) el.setAttribute(k, "");
+    else el.setAttribute(k, v);
+  }
+  for (const kid of kids.flat(Infinity)) {
+    if (kid === null || kid === undefined || kid === false) continue;
+    el.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+  }
+  return el;
+}
+
+const NS = "http://www.w3.org/2000/svg";
+function svg(paths, size = 28) {
+  const s = document.createElementNS(NS, "svg");
+  s.setAttribute("viewBox", "0 0 32 32"); s.setAttribute("width", size); s.setAttribute("height", size);
+  s.setAttribute("aria-hidden", "true"); s.setAttribute("fill", "none"); s.setAttribute("stroke", "currentColor");
+  s.setAttribute("stroke-width", "3"); s.setAttribute("stroke-linecap", "round"); s.setAttribute("stroke-linejoin", "round");
+  for (const d of paths) { const p = document.createElementNS(NS, "path"); p.setAttribute("d", d); s.append(p); }
+  return s;
+}
+// Each risk level has its own shape as well as its own colour, so it reads without colour vision.
+const SHAPES = {
+  low: ["M16 3a13 13 0 1 0 0.01 0z", "M9.5 16.5l4.5 4.5 8.5-9.5"],
+  watch: ["M16 3.5L29 27H3z", "M16 12v7", "M16 23.2v.1"],
+  high: ["M11 3h10l8 8v10l-8 8H11l-8-8V11z", "M16 9.5v9", "M16 22.5v.1"],
+  uncertain: ["M5 5h22v22H5z", "M12.5 12.5a3.6 3.6 0 1 1 5 3.3c-1.2.6-1.5 1.2-1.5 2.4", "M16 23.2v.1"],
+};
+export const levelKey = (level, uncertain) => (uncertain && level === "low" ? "uncertain" : level);
+export const icon = (name, size) => svg(SHAPES[name] || [], size);
+
+// Pure-JS offline Code-39-style visual barcode SVG for printed cards (zero external dependencies).
+export function codeBarcode(code) {
+  const s = document.createElementNS(NS, "svg");
+  s.setAttribute("viewBox", "0 0 144 34"); s.setAttribute("width", "144"); s.setAttribute("height", "34");
+  s.setAttribute("aria-hidden", "true");
+  let x = 4;
+  for (let i = 0; i < code.length; i++) {
+    const v = code.charCodeAt(i);
+    for (let b = 0; b < 5; b++) {
+      const wide = ((v >> b) & 1) ? 3 : 1.5;
+      if (b % 2 === 0) {
+        const r = document.createElementNS(NS, "rect");
+        r.setAttribute("x", String(x)); r.setAttribute("y", "2"); r.setAttribute("width", String(wide)); r.setAttribute("height", "28");
+        r.setAttribute("fill", "#15222b"); s.append(r);
+      }
+      x += wide + 1.5;
+    }
+    x += 2;
+  }
+  return s;
+}
+
+export function riskTile(risk, { big = false } = {}) {
+  const key = levelKey(risk.level, risk.uncertain);
+  return h("div", { class: `risk risk-${key}${big ? " risk-big" : ""}`, role: "status" },
+    h("span", { class: "risk-icon" }, icon(key, big ? 44 : 26)),
+    h("span", { class: "risk-text" }, h("strong", null, t("lvl_" + key)), big && h("small", null, t("conf", { n: risk.confidence }))));
+}
+export const riskDot = (level, uncertain) => h("span", { class: `dot dot-${levelKey(level, uncertain)}`, title: t("lvl_" + levelKey(level, uncertain)) }, icon(levelKey(level, uncertain), 16));
+
+export function reasonList(reasons, lang = getLang()) {
+  const shown = reasons.filter((r) => r.points > 0 || r.severity === "info" || r.code.startsWith("trend_"));
+  return h("ul", { class: "reasons" }, shown.map((r) => h("li", { class: `reason reason-${r.severity}` }, reasonText(r, lang))));
+}
+
+export function field(label, input, hint, error) {
+  return h("label", { class: "field" }, h("span", { class: "field-label" }, label), input, hint && h("span", { class: "hint" }, hint), error && h("span", { class: "error", role: "alert" }, error));
+}
+
+export function toast(msg, kind = "") {
+  const box = document.getElementById("toasts");
+  const el = h("div", { class: `toast ${kind}`, role: "status" }, msg);
+  box.append(el);
+  setTimeout(() => el.remove(), 4200);
+}
+
+export function confirmDialog({ title, body, confirmLabel, danger = false }) {
+  return new Promise((resolve) => {
+    const dlg = h("dialog", { class: "dialog" },
+      h("h2", null, title), h("p", null, body),
+      h("div", { class: "row" },
+        h("button", { class: "btn btn-quiet", onclick: () => { dlg.close(); resolve(false); } }, t("cancel")),
+        h("button", { class: `btn ${danger ? "btn-danger" : "btn-primary"}`, onclick: () => { dlg.close(); resolve(true); } }, confirmLabel)));
+    dlg.addEventListener("close", () => { dlg.remove(); resolve(false); });
+    document.body.append(dlg);
+    dlg.showModal();
+  });
+}
+
+const dtf = (opts) => new Intl.DateTimeFormat(getLang() === "en" ? "en-IN" : getLang() + "-IN", opts);
+export const fmtDate = (iso) => (iso ? dtf({ day: "numeric", month: "short" }).format(new Date(iso)) : "–");
+export const fmtDateTime = (iso) => (iso ? dtf({ day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).format(new Date(iso)) : "–");
+export const fmtAgo = (iso) => {
+  if (!iso) return "–";
+  const m = Math.round((Date.now() - new Date(iso)) / 60000);
+  return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : fmtDate(iso);
+};
+export const clear = (el) => { while (el.firstChild) el.removeChild(el.firstChild); return el; };

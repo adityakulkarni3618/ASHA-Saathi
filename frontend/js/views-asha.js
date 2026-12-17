@@ -1,0 +1,356 @@
+import { api } from "./api.js";
+import { getLang, t, tIn, symptomName, SPEECH_LANG } from "./i18n.js";
+import { womenAll, womanGet, queueAll, kvGet } from "./db.js";
+import { state, registerWoman, recordVisit, withdrawWoman, syncNow, retryFailed, dismissItem, prettyCode, refreshFromServer } from "./sync.js";
+import { h, field, riskTile, riskDot, reasonList, toast, confirmDialog, fmtDate, fmtAgo, codeBarcode, clear } from "./ui.js";
+import { ALL_SYMPTOMS } from "./risk.js";
+import { parseOffline } from "./nlu.js";
+
+const CRITICAL_FIRST = ["convulsions", "unconscious", "vaginal_bleeding", "severe_headache", "blurred_vision", "severe_abdominal_pain", "reduced_fetal_movement", "leaking_fluid", "breathlessness", "labour_pain", "swelling", "fever", "severe_vomiting"];
+const rank = (w) => (w.last_level === "high" ? 0 : w.last_uncertain ? 1 : w.last_level === "watch" ? 2 : 3);
+const statusLabel = (w) => (w.local && w.status === "Registered" ? t("st_local") : t("st_" + w.status));
+const needsAttention = (w) => w.last_level === "high" || w.last_level === "watch" || w.last_uncertain;
+const isDue = (w) => w.next_visit_due && new Date(w.next_visit_due).getTime() <= Date.now();
+const overdueDays = (w) => (isDue(w) ? Math.max(1, Math.floor((Date.now() - new Date(w.next_visit_due).getTime()) / 86400000)) : 0);
+
+function womanCard(w, ctx) {
+  const open = () => ctx.go("/woman/" + w.code);
+  const od = overdueDays(w);
+  return h("button", { class: "card woman-card", onclick: open },
+    h("span", { class: "woman-main" },
+      h("strong", null, w.display_name),
+      h("span", { class: "muted" }, [t("yrs", { n: w.age }), w.village, prettyCode(w.code)].filter(Boolean).join(" • "))),
+    h("span", { class: "woman-side" },
+      w.last_level ? riskDot(w.last_level, w.last_uncertain) : null,
+      od > 0 ? h("span", { class: "chip chip-due" }, t("overdue_d", { n: od })) : null,
+      h("span", { class: "chip" }, statusLabel(w))));
+}
+
+// ------------------------------------------------------------------------------------------ home
+export async function home(ctx) {
+  const women = (await womenAll()).sort((a, b) => rank(a) - rank(b) || a.display_name.localeCompare(b.display_name));
+  const attention = women.filter(needsAttention);
+  const due = women.filter((w) => isDue(w) && !needsAttention(w));
+  return h("section", { class: "page" },
+    h("h1", null, t("hello", { name: ctx.user.full_name })),
+    h("div", { class: "actions" },
+      h("button", { class: "btn btn-primary btn-xl", onclick: () => ctx.go("/visit") }, t("new_visit")),
+      h("button", { class: "btn btn-secondary btn-xl", onclick: () => ctx.go("/register") }, t("register_woman"))),
+    h("h2", null, t("needs_attention")),
+    attention.length ? h("div", { class: "stack" }, attention.map((w) => womanCard(w, ctx))) : h("p", { class: "empty" }, t("none_attention")),
+    due.length ? [h("h2", null, t("due_revisits")), h("div", { class: "stack" }, due.map((w) => womanCard(w, ctx)))] : null,
+    h("p", { class: "muted small" }, t("women_count", { n: women.length })),
+    h("p", null, h("a", { href: "#/status", class: "link" }, t("check_status_link"))));
+}
+
+// ----------------------------------------------------------------------------------------- women
+export async function womenList(ctx) {
+  const all = (await womenAll()).sort((a, b) => a.display_name.localeCompare(b.display_name));
+  const list = h("div", { class: "stack" });
+  let filter = "all", query = "";
+  const draw = () => {
+    clear(list);
+    const m = all.filter((w) => {
+      if (filter === "attention" && !needsAttention(w)) return false;
+      if (filter === "due" && !isDue(w)) return false;
+      if (query && !(w.display_name + " " + w.code).toLowerCase().includes(query.toLowerCase().replace(/-/g, ""))) return false;
+      return true;
+    });
+    if (!m.length) list.append(h("p", { class: "empty" }, t("no_women")));
+    m.forEach((w) => list.append(womanCard(w, ctx)));
+  };
+  const seg = h("div", { class: "seg", role: "group" }, [["all", "filter_all"], ["attention", "filter_attention"], ["due", "filter_due"]].map(([k, lbl]) => {
+    const b = h("button", { class: "seg-btn" + (filter === k ? " on" : ""), onclick: () => {
+      filter = k;
+      seg.querySelectorAll(".seg-btn").forEach((x) => x.classList.remove("on"));
+      b.classList.add("on");
+      draw();
+    } }, t(lbl));
+    return b;
+  }));
+  draw();
+  return h("section", { class: "page" }, h("h1", null, t("nav_women")),
+    h("input", { type: "search", class: "input", placeholder: t("search"), "aria-label": t("search"), oninput: (e) => { query = e.target.value; draw(); } }),
+    seg, list,
+    h("button", { class: "btn btn-secondary", onclick: () => ctx.go("/register") }, t("register_woman")));
+}
+
+// ---------------------------------------------------------------------------------- woman detail
+export async function womanDetail(ctx, code) {
+  const w = await womanGet(code);
+  if (!w) return h("section", { class: "page" }, h("p", { class: "empty" }, t("no_women")), h("button", { class: "btn", onclick: () => ctx.go("/women") }, t("back")));
+  const last = w.visits[0];
+  const ref = last?.referral;
+  const canMarkArrived = ref && ref.status === "approved" && (!ref.outcome || ref.outcome === "awaiting_arrival");
+  return h("section", { class: "page" },
+    h("button", { class: "btn btn-quiet no-print", onclick: () => ctx.go("/women") }, "‹ " + t("back")),
+    h("h1", null, w.display_name),
+    h("p", { class: "muted" }, [t("yrs", { n: w.age }), w.village, w.gravida ? `G${w.gravida}` : null].filter(Boolean).join(" • ")),
+    h("div", { class: "card code-card print-card" },
+      h("span", { class: "muted" }, t("her_code")),
+      h("strong", { class: "code" }, prettyCode(w.code)),
+      codeBarcode(w.code),
+      h("div", { class: "row" },
+        h("span", { class: "chip" }, statusLabel(w)),
+        w.next_visit_due ? h("span", { class: "chip" }, t("next_visit_on", { d: fmtDate(w.next_visit_due) })) : null,
+        ref?.outcome ? h("span", { class: "chip" }, t("outcome_" + ref.outcome)) : null)),
+    last ? [riskTile(last.risk, { big: true }), h("p", { class: "advice" }, t("adv_" + last.risk.advice)), reasonList(last.risk.reasons)] : h("p", { class: "empty" }, t("never_visited")),
+    canMarkArrived ? h("button", { class: "btn btn-secondary no-print", onclick: async (e) => {
+      e.currentTarget.disabled = true;
+      try {
+        await api(`/api/referrals/${ref.id}/outcome`, { method: "POST", body: { outcome: "arrived", note: "Marked by ASHA" } });
+        toast(t("marked_arrived"), "ok");
+        await refreshFromServer();
+        ctx.render();
+      } catch (err) {
+        e.currentTarget.disabled = false;
+        toast(err.message || t("error_generic"), "err");
+      }
+    } }, t("mark_arrived")) : null,
+    h("div", { class: "row no-print" },
+      h("button", { class: "btn btn-primary btn-xl", onclick: () => ctx.go("/visit/" + w.code) }, t("new_visit")),
+      h("button", { class: "btn btn-quiet", onclick: () => window.print() }, t("print_card"))),
+    w.visits.length ? h("h2", null, t("history")) : null,
+    h("div", { class: "stack" }, w.visits.map((v) => h("div", { class: "card visit-row" },
+      riskDot(v.risk.level, v.risk.uncertain), h("span", null, fmtDate(v.visit_date)),
+      h("span", { class: "muted" }, [v.bp_sys ? `BP ${v.bp_sys}/${v.bp_dia}` : null, v.hb ? `Hb ${v.hb}` : null].filter(Boolean).join("  ")),
+      h("span", { class: "chip" }, v.state === "queued" ? t("queued_state") : t("sent_state"))))),
+    h("button", { class: "btn btn-danger-quiet no-print", onclick: async () => {
+      if (await confirmDialog({ title: t("withdraw_title"), body: t("withdraw_body"), confirmLabel: t("withdraw_confirm"), danger: true })) {
+        await withdrawWoman(w.code); toast(t("withdraw_done"), "ok"); ctx.go("/women");
+      } } }, t("withdraw")));
+}
+
+// -------------------------------------------------------------------------------------- register
+export async function register(ctx) {
+  const villages = (await kvGet("villages")) || [];
+  const root = h("section", { class: "page" });
+  const consent = { mode: "spoken", language: getLang(), agreed: false, readback: false };
+
+  const stepConsent = () => {
+    clear(root).append(
+      h("button", { class: "btn btn-quiet", onclick: () => ctx.go("/") }, "‹ " + t("back")),
+      h("h1", null, t("consent_title")), h("p", { class: "muted" }, t("consent_hint")),
+      h("blockquote", { class: "script", lang: consent.language }, tIn(consent.language, "consent_script")),
+      h("div", { class: "seg", role: "group" }, [["mr", "मराठी"], ["hi", "हिन्दी"], ["en", "English"]].map(([l, name]) =>
+        h("button", { class: "seg-btn" + (consent.language === l ? " on" : ""), onclick: () => { consent.language = l; stepConsent(); } }, name))),
+      h("fieldset", { class: "fieldset" }, h("legend", null, t("consent_mode")),
+        ["spoken", "assisted"].map((m) => h("label", { class: "choice" }, h("input", { type: "radio", name: "mode", checked: consent.mode === m, onchange: () => (consent.mode = m) }), t("mode_" + m)))),
+      h("label", { class: "choice" }, h("input", { type: "checkbox", checked: consent.agreed, onchange: (e) => (consent.agreed = e.target.checked) }), t("ack_agreed")),
+      h("label", { class: "choice" }, h("input", { type: "checkbox", checked: consent.readback, onchange: (e) => (consent.readback = e.target.checked) }), t("ack_readback")),
+      h("p", { id: "cerr", class: "error", role: "alert" }),
+      h("button", { class: "btn btn-primary btn-xl", onclick: () => {
+        if (!consent.agreed || !consent.readback) { document.getElementById("cerr").textContent = t("consent_needed"); return; }
+        consent.at = new Date().toISOString(); stepDetails();
+      } }, t("continue")));
+  };
+
+  const stepDetails = () => {
+    const name = h("input", { class: "input", autocomplete: "off", maxlength: 80 });
+    const age = h("input", { class: "input", type: "number", inputmode: "numeric", min: 10, max: 60 });
+    const vil = h("select", { class: "input" }, h("option", { value: "" }, t("choose")), villages.map((v) => h("option", { value: v.id }, v.name)));
+    const phone = h("input", { class: "input", type: "tel", inputmode: "tel", autocomplete: "off", maxlength: 15 });
+    const abha = h("input", { class: "input", autocomplete: "off", maxlength: 20 });
+    const gravida = h("input", { class: "input", type: "number", inputmode: "numeric", min: 1, max: 20 });
+    let hrHistory = false;
+    const abhaNote = h("p", { class: "muted small" });
+    const err = h("p", { class: "error", role: "alert" });
+    clear(root).append(
+      h("h1", null, t("details_title")),
+      field(t("name"), name), field(t("age"), age), field(t("village"), vil), field(t("phone"), phone, t("phone_hint")),
+      field(t("abha"), abha, null), abhaNote,
+      h("button", { class: "btn btn-secondary", onclick: async () => {
+        try { const r = await api("/api/integrations/abdm/lookup?abha=" + encodeURIComponent(abha.value)); if (r.found) { if (r.age) age.value = r.age; abhaNote.textContent = r.age ? t("abha_found", { age: r.age, hb: r.last_hb ?? "–" }) : (r.abha_ref || "OK"); } else abhaNote.textContent = t("abha_none"); }
+        catch { abhaNote.textContent = t("voice_offline"); } } }, t("abha_lookup")),
+      field(t("gravida"), gravida),
+      h("label", { class: "choice" }, h("input", { type: "checkbox", onchange: (e) => (hrHistory = e.target.checked) }), t("high_risk_history")),
+      err,
+      h("button", { class: "btn btn-primary btn-xl", onclick: async () => {
+        if (!name.value.trim()) { err.textContent = t("v_name"); return; }
+        const a = parseInt(age.value, 10);
+        if (!(a >= 10 && a <= 60)) { err.textContent = t("v_age"); return; }
+        const g = gravida.value ? parseInt(gravida.value, 10) : null;
+        const op = await registerWoman({ display_name: name.value.trim(), age: a, village_id: vil.value ? Number(vil.value) : null,
+          villageName: vil.selectedOptions[0]?.textContent && vil.value ? vil.selectedOptions[0].textContent : null, phone: phone.value.trim() || null, abha_ref: abha.value.trim() || null,
+          gravida: g && g >= 1 && g <= 20 ? g : null, high_risk_history: hrHistory,
+          consent: { given: true, method: consent.mode, language: consent.language, read_back_confirmed: true, given_at: consent.at } });
+        stepDone(op);
+      } }, t("save_register")));
+  };
+
+  const stepDone = (op) => {
+    clear(root).append(h("h1", null, t("registered_ok")), h("p", { class: "big-name" }, op.display_name),
+      h("div", { class: "card code-card" }, h("span", { class: "muted" }, t("her_code")), h("strong", { class: "code" }, prettyCode(op.code)), codeBarcode(op.code)),
+      h("p", { class: "muted" }, t("code_hint", { code: op.code })),
+      h("button", { class: "btn btn-primary btn-xl", onclick: () => ctx.go("/visit/" + op.code) }, t("new_visit")),
+      h("button", { class: "btn btn-quiet", onclick: () => ctx.go("/") }, t("next_visit")));
+    syncNow();
+  };
+  stepConsent();
+  return root;
+}
+
+// ----------------------------------------------------------------------------------------- visit
+function voiceCard(onApply) {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const hasRec = typeof navigator !== "undefined" && navigator.mediaDevices && typeof MediaRecorder !== "undefined";
+  const box = h("div", { class: "card voice" });
+  const msg = h("p", { class: "muted", "aria-live": "polite" });
+  const heard = h("div");
+  const dictateBox = h("input", { class: "input", placeholder: t("voice_type_hint"), "aria-label": t("voice_type_hint") });
+  let rec = null, mediaRec = null, chunks = [];
+
+  const showReadback = (r) => {
+    clear(heard);
+    if (!r.heard_anything) { msg.textContent = t("voice_nothing"); return; }
+    msg.textContent = "";
+    heard.append(h("div", { class: "readback" }, h("small", null, t("voice_heard")), h("p", { class: "readback-text" }, r.readback), h("strong", null, t("voice_correct")),
+      h("div", { class: "row" },
+        h("button", { class: "btn btn-primary", type: "button", onclick: () => { onApply(r.fields); clear(heard); } }, t("voice_yes")),
+        h("button", { class: "btn btn-quiet", type: "button", onclick: () => { clear(heard); } }, t("voice_retry")))));
+  };
+
+  const parseTranscript = async (transcript) => {
+    if (navigator.onLine) {
+      try {
+        const r = await api("/api/voice/parse", { method: "POST", body: { transcript, lang: getLang() } });
+        return showReadback(r);
+      } catch {}
+    }
+    showReadback(parseOffline(transcript, getLang()));
+  };
+
+  const btn = h("button", { class: "btn btn-secondary", type: "button", onclick: () => (rec ? rec.stop() : startSR()) }, t("voice_start"));
+  async function startSR() {
+    if (!SR) { msg.textContent = t("voice_unsupported"); return; }
+    if (!navigator.onLine) { msg.textContent = t("voice_offline"); return; }
+    clear(heard);
+    rec = new SR(); rec.lang = SPEECH_LANG[getLang()]; rec.interimResults = false; rec.maxAlternatives = 1;
+    rec.onstart = () => { btn.textContent = t("voice_stop"); msg.textContent = t("voice_listening"); };
+    rec.onerror = () => { msg.textContent = t("voice_nothing"); };
+    rec.onend = () => { rec = null; btn.textContent = t("voice_start"); };
+    rec.onresult = async (e) => {
+      const transcript = e.results[0][0].transcript;
+      dictateBox.value = transcript;
+      await parseTranscript(transcript);
+    };
+    rec.start();
+  }
+
+  const recBtn = hasRec ? h("button", { class: "btn btn-quiet", type: "button", onclick: () => (mediaRec ? stopAudio() : startAudio()) }, t("voice_record")) : null;
+  async function startAudio() {
+    if (!navigator.onLine) { msg.textContent = t("voice_offline"); return; }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      chunks = [];
+      mediaRec = new MediaRecorder(stream);
+      mediaRec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+      mediaRec.onstop = async () => {
+        stream.getTracks().forEach((tr) => tr.stop());
+        const blob = new Blob(chunks, { type: "audio/webm" });
+        mediaRec = null; recBtn.textContent = t("voice_record");
+        const fd = new FormData();
+        fd.append("audio", blob, "visit.webm");
+        try {
+          const r = await api(`/api/voice/transcribe?lang=${encodeURIComponent(getLang())}`, { method: "POST", body: fd, timeout: 45000 });
+          if (r.transcript) dictateBox.value = r.transcript;
+          showReadback(r);
+        } catch (err) {
+          msg.textContent = err.status === 501 ? t("voice_unsupported") : t("voice_nothing");
+        }
+      };
+      mediaRec.start();
+      recBtn.textContent = t("voice_stop");
+      msg.textContent = t("voice_recording");
+    } catch {
+      msg.textContent = t("voice_unsupported");
+    }
+  }
+  function stopAudio() { if (mediaRec && mediaRec.state !== "inactive") mediaRec.stop(); }
+
+  const parseBtn = h("button", { class: "btn btn-quiet", type: "button", onclick: () => parseTranscript(dictateBox.value) }, t("voice_parse_btn"));
+  box.append(h("strong", null, t("voice_title")), h("div", { class: "row" }, btn, recBtn), dictateBox, parseBtn, msg, heard);
+  return box;
+}
+
+export async function visitForm(ctx, preset) {
+  const women = (await womenAll()).sort((a, b) => a.display_name.localeCompare(b.display_name));
+  const root = h("section", { class: "page" });
+  if (!women.length) return h("section", { class: "page" }, h("p", { class: "empty" }, t("no_women")), h("button", { class: "btn btn-primary", onclick: () => ctx.go("/register") }, t("register_woman")));
+  const sel = h("select", { class: "input" }, h("option", { value: "" }, t("choose")), women.map((w) => h("option", { value: w.code, selected: w.code === preset }, `${w.display_name} (${prettyCode(w.code)})`)));
+  const num = (name, min, max, step) => h("input", { class: "input num", type: "number", inputmode: step ? "decimal" : "numeric", min, max, step, name, "aria-label": name });
+  const weeks = num("weeks", 1, 45), sys = num("sys", 50, 300), dia = num("dia", 30, 200), hb = num("hb", 3, 18, "0.1");
+  const chosen = new Set();
+  let via = "app", assisted = false;
+  const err = h("p", { class: "error", role: "alert" });
+  const chips = h("div", { class: "chips" }, CRITICAL_FIRST.filter((s) => ALL_SYMPTOMS.includes(s)).map((s) =>
+    h("button", { type: "button", class: "chip-toggle", "aria-pressed": "false", onclick: (e) => {
+      chosen.has(s) ? chosen.delete(s) : chosen.add(s); e.currentTarget.setAttribute("aria-pressed", chosen.has(s)); } }, symptomName(s))));
+  const apply = (f) => {
+    via = "voice";
+    if (f.weeks != null) weeks.value = f.weeks;
+    if (f.bp_sys != null) { sys.value = f.bp_sys; dia.value = f.bp_dia; }
+    if (f.hb != null) hb.value = f.hb;
+    chosen.clear(); chips.querySelectorAll("button").forEach((b, i) => { const code = CRITICAL_FIRST.filter((s) => ALL_SYMPTOMS.includes(s))[i]; const on = f.symptoms.includes(code); if (on) chosen.add(code); b.setAttribute("aria-pressed", on); });
+  };
+  const val = (el) => (el.value === "" ? null : Number(el.value));
+  const inRange = (v, lo, hi) => v === null || (v >= lo && v <= hi);
+
+  root.append(h("button", { class: "btn btn-quiet", onclick: () => ctx.go("/") }, "‹ " + t("back")), h("h1", null, t("visit_title")),
+    field(t("choose_woman"), sel), voiceCard(apply),
+    field(t("weeks"), weeks),
+    h("fieldset", { class: "fieldset" }, h("legend", null, t("bp")), h("div", { class: "pair" }, field(t("sys"), sys), h("span", { class: "slash" }, "/"), field(t("dia"), dia))),
+    field(t("hb"), hb, t("hb_hint")),
+    h("fieldset", { class: "fieldset" }, h("legend", null, t("symptoms")), chips),
+    h("label", { class: "choice" }, h("input", { type: "checkbox", onchange: (e) => (assisted = e.target.checked) }), t("assisted_visit")),
+    err,
+    h("button", { class: "btn btn-primary btn-xl", onclick: async (e) => {
+      err.textContent = "";
+      if (!sel.value) { err.textContent = t("v_woman"); return; }
+      const v = { weeks: val(weeks), bp_sys: val(sys), bp_dia: val(dia), hb: val(hb) };
+      if ((v.bp_sys === null) !== (v.bp_dia === null)) { err.textContent = t("v_bp"); return; }
+      if (!inRange(v.weeks, 1, 45) || !inRange(v.bp_sys, 50, 300) || !inRange(v.bp_dia, 30, 200) || !inRange(v.hb, 3, 18) || (v.bp_sys !== null && v.bp_dia >= v.bp_sys)) { err.textContent = t("v_range"); return; }
+      e.currentTarget.disabled = true;
+      const { op, risk } = await recordVisit(sel.value, { ...v, symptoms: [...chosen], entered_via: via, readback_confirmed: true, assisted });
+      ctx.lastResult = { code: sel.value, id: op.client_uuid, risk };
+      if (navigator.onLine) await Promise.race([syncNow(), new Promise((r) => setTimeout(r, 2500))]);
+      ctx.go("/result");
+    } }, t("save_visit")));
+  return root;
+}
+
+export async function result(ctx) {
+  const r = ctx.lastResult;
+  if (!r) { ctx.go("/"); return h("div"); }
+  const w = await womanGet(r.code);
+  const item = (await queueAll()).find((i) => i.id === r.id);
+  const v = w?.visits.find((x) => x.client_uuid === r.id);
+  const risk = v?.risk || r.risk; // server's answer replaces the phone's provisional one once synced
+  const sent = !item;
+  return h("section", { class: "page" },
+    h("h1", null, t("result_title")), h("p", { class: "big-name" }, w ? w.display_name : ""),
+    riskTile(risk, { big: true }), h("p", { class: "advice" }, t("adv_" + risk.advice)),
+    risk.advice === "call_108" ? h("a", { class: "btn btn-danger btn-xl no-print", href: "tel:108" }, t("call_108")) : null,
+    h("h2", null, t("why")), reasonList(risk.reasons),
+    risk.needs_officer ? h("p", { class: "note" }, t("officer_review_note")) : null,
+    h("p", { class: "note" }, sent ? t("saved_sent") : t("saved_queued")),
+    !sent ? h("p", { class: "muted small" }, t("provisional")) : null,
+    h("div", { class: "row no-print" },
+      h("button", { class: "btn btn-primary btn-xl", onclick: () => ctx.go("/") }, t("next_visit")),
+      h("button", { class: "btn btn-quiet", onclick: () => window.print() }, t("print_card"))));
+}
+
+// ------------------------------------------------------------------------------------- sync page
+export async function syncPage(ctx) {
+  const q = await queueAll();
+  const describe = (i) => (i.op.op === "create_woman" ? `${t("register_woman")}: ${i.op.display_name}` : i.op.op === "create_visit" ? `${t("new_visit")}: ${prettyCode(i.op.woman_code)}` : `${t("withdraw")}: ${prettyCode(i.op.woman_code)}`);
+  return h("section", { class: "page" }, h("h1", null, t("sync_title")),
+    h("p", { class: state.online ? "ok" : "muted" }, state.online ? t("online") : t("offline")),
+    h("p", { class: "muted" }, state.lastSync ? t("last_sync", { t: fmtAgo(state.lastSync) }) : t("last_sync_never")),
+    h("button", { class: "btn btn-primary", disabled: !state.online, onclick: async () => { await syncNow(); ctx.render(); } }, t("sync_now")),
+    q.length ? h("div", { class: "stack" }, q.map((i) => h("div", { class: "card" + (i.status === "failed" ? " failed" : "") },
+      h("strong", null, describe(i)), h("span", { class: "muted small" }, i.status === "failed" ? `${t("sync_failed")}: ${i.error}` : t("queued_state")),
+      i.status === "failed" ? h("div", { class: "row" }, h("button", { class: "btn btn-secondary", onclick: async () => { await retryFailed(); ctx.render(); } }, t("sync_retry")),
+        h("button", { class: "btn btn-quiet", onclick: async () => { await dismissItem(i.id); ctx.render(); } }, t("sync_dismiss"))) : null)))
+      : h("p", { class: "empty" }, t("sync_empty")));
+}
