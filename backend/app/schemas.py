@@ -138,3 +138,8 @@ class IvrInboundIn(BaseModel):
     weeks: int | None = None
 
     model_config = {"populate_by_name": True}
+
+
+class PublicWithdrawIn(BaseModel):
+    code: str = Field(min_length=4, max_length=16)
+    phone: str = Field(min_length=10, max_length=20)
