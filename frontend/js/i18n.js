@@ -51,6 +51,8 @@ const S = {
     stat_total: "Registered", stat_attention: "Attention", stat_due: "Due / Overdue",
     backup_queue: "Download offline backup", bp_guide: "Normal < 130/85 · High >= 140/90 · Critical >= 160/110",
     edd_est: "Est. due date: {d}", referral_pass: "Referral pass: {ref}",
+    pub_withdraw_title: "Want to erase your data?", pub_withdraw_hint: "Enter your code and registered 10-digit mobile number to permanently erase your records.",
+    pub_withdraw_btn: "Erase my data", pub_withdraw_fail: "Code not found or mobile number did not match.",
   },
   mr: {
     app_name: "आशा साथी", tagline: "प्रत्येक गरोदर महिलेसाठी तपासणीचा साथी",
@@ -103,6 +105,8 @@ const S = {
     stat_total: "नोंदणी", stat_attention: "लक्ष द्या", stat_due: "भेट बाकी",
     backup_queue: "ऑफलाइन बॅकअप डाउनलोड करा", bp_guide: "सामान्य < 130/85 · जास्त >= 140/90 · तातडी >= 160/110",
     edd_est: "अंदाजे प्रसूती तारीख: {d}", referral_pass: "रेफरल पास: {ref}",
+    pub_withdraw_title: "तुमची माहिती पुसायची आहे का?", pub_withdraw_hint: "तुमचा कोड आणि नोंदवलेला 10-अंकी मोबाइल नंबर टाकून माहिती कायमची पुसा.",
+    pub_withdraw_btn: "माझी माहिती पुसा", pub_withdraw_fail: "कोड सापडला नाही किंवा मोबाइल नंबर जुळला नाही.",
   },
   hi: {
     app_name: "आशा साथी", tagline: "हर गर्भवती महिला के लिए जाँच का साथी",
@@ -155,6 +159,8 @@ const S = {
     stat_total: "पंजीकृत", stat_attention: "ध्यान दें", stat_due: "बकाया",
     backup_queue: "ऑफ़लाइन बैकअप डाउनलोड करें", bp_guide: "सामान्य < 130/85 · ज़्यादा >= 140/90 · गंभीर >= 160/110",
     edd_est: "अनुमानित प्रसव तिथि: {d}", referral_pass: "रेफरल पास: {ref}",
+    pub_withdraw_title: "अपनी जानकारी मिटानी है?", pub_withdraw_hint: "अपना कोड और दर्ज 10-अंकों का मोबाइल नंबर डालकर रिकॉर्ड हमेशा के लिए मिटाएँ।",
+    pub_withdraw_btn: "मेरी जानकारी मिटाएँ", pub_withdraw_fail: "कोड नहीं मिला या मोबाइल नंबर मेल नहीं खाया।",
   },
 };
 

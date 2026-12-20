@@ -99,6 +99,7 @@ function loginView() {
       route();
     } catch (e) { err.textContent = e.network ? t("voice_offline") : e.status === 429 ? e.message : t("wrong_login"); }
   };
+  p.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
   return h("section", { class: "page login" }, h("h1", null, t("app_name")), h("p", { class: "muted" }, t("tagline")),
     h("label", { class: "field" }, h("span", { class: "field-label" }, t("username")), u), h("label", { class: "field" }, h("span", { class: "field-label" }, t("password")), p), err,
     h("button", { class: "btn btn-primary btn-xl", onclick: go }, t("sign_in")),
