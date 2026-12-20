@@ -150,7 +150,11 @@ function caseDetail(c, refresh) {
     c.history.length ? h("section", null, h("h3", null, "Earlier visits"), h("table", { class: "table" }, h("thead", null, h("tr", null, ["Date", "Level", "BP", "Hb"].map((x) => h("th", null, x)))),
       h("tbody", null, c.history.map((x) => h("tr", null, h("td", null, fmtDateTime(x.visit_date)), h("td", null, x.level), h("td", null, x.bp || "–"), h("td", null, x.hb ?? "–")))))) : null,
     c.status === "pending"
-      ? h("section", { class: "decision" }, h("h3", null, "Your decision"), note, err,
+      ? h("section", { class: "decision" }, h("h3", null, "Your decision"),
+          h("div", { class: "chips", style: "margin-bottom:.5rem" },
+            ["Come to PHC today with MCP card.", "Repeat BP after 2 hrs rest.", "Start IFA & recheck Hb in 7 days.", "Refer directly to FRU / District Hospital."].map((preset) =>
+              h("button", { type: "button", class: "chip-toggle", onclick: () => { note.value = preset; } }, preset))),
+          note, err,
           h("div", { class: "row" }, h("button", { class: "btn btn-primary", onclick: () => decide("approve") }, "Approve referral"), h("button", { class: "btn btn-secondary", onclick: () => decide("reject") }, "Do not refer")),
           h("p", { class: "muted small" }, "Nothing is sent to the facility until you approve."))
       : h("section", null, h("h3", null, c.status === "approved" ? "Referral approved" : "Reviewed, not referred"), h("p", null, c.decision_note || "–"),
@@ -247,14 +251,17 @@ export async function stats() {
   const s = await api("/api/stats");
   const card = (label, value) => h("div", { class: "stat" }, h("strong", null, value ?? "–"), h("span", null, label));
   const l = s.visits_7d_by_level;
+  const ch = s.visits_7d_by_channel || {};
   const o = s.outcomes || {};
   return h("section", { class: "page wide" },
     h("div", { class: "row", style: "justify-content:space-between;align-items:center" },
       h("h1", null, "Programme at a glance"),
       h("button", { class: "btn btn-secondary", onclick: () => downloadCsv("/api/admin/export/referrals.csv", "asha-saathi-referrals.csv") }, "Download Referrals CSV")),
     h("div", { class: "stats" }, card("Women registered", s.women), card("Overdue revisits", s.overdue_revisits), card("Waiting for review", s.pending), card("Referral decisions", s.decided),
-      card("Median minutes to decide", s.median_minutes_to_decision), card("Escalated (no reply in time)", s.escalated_total), card("Consent withdrawals", s.consent_withdrawals)),
+      card("Median minutes to decide", s.median_minutes_to_decision), card("SLA met (%)", s.sla_compliance_pct != null ? `${s.sla_compliance_pct}%` : "–"),
+      card("Escalated (no reply in time)", s.escalated_total), card("Consent withdrawals", s.consent_withdrawals)),
     h("h2", null, "Visits in the last 7 days"), h("div", { class: "stats" }, card("Low", l.low), card("Watch", l.watch), card("High", l.high)),
+    h("h2", null, "Visits by channel (7 days)"), h("div", { class: "stats" }, card("ASHA App", ch.app || 0), card("Voice / Dictation", ch.voice || 0), card("Basic Phone SMS", ch.sms || 0), card("Basic Phone IVR", ch.ivr || 0)),
     Object.keys(o).length ? [h("h2", null, "Referral outcomes"), h("div", { class: "stats" }, Object.entries(o).map(([k, v]) => card(OUTCOME_LABELS[k] || k, v)))] : null);
 }
 
@@ -347,4 +354,62 @@ export async function adminView(ctx) {
       h("tbody", null, phcs.map((p) => h("tr", null, h("td", null, p.id), h("td", null, p.name), h("td", null, p.block || "–"), h("td", null, p.district || "–"), h("td", null, p.coordinator_name || "–"), h("td", null, p.has_coordinator_phone ? "Configured" : "None"))))),
   );
   return root;
+}
+
+export async function simulatorView() {
+  const smsFrom = h("input", { class: "input", value: "9000000001", placeholder: "Sender phone (e.g. 9000000001)" });
+  const smsText = h("input", { class: "input", placeholder: "VISIT <CODE> BP 150/100 HB 8.5 WK 34 SYM headache" });
+  const smsOut = h("pre", { class: "note mono small", style: "white-space:pre-wrap" }, "Send an SMS command to preview the basic-phone reply.");
+
+  const ivrFrom = h("input", { class: "input", value: "9000000001", placeholder: "Caller phone" });
+  const ivrAction = h("select", { class: "input" }, ["welcome", "screen", "status", "withdraw"].map((a) => h("option", { value: a }, a)));
+  const ivrCode = h("input", { class: "input", placeholder: "Woman 8-char code (e.g. ABCD2345)" });
+  const ivrDigits = h("input", { class: "input", value: "1", placeholder: "DTMF digits (1=bleed, 2=headache/blur/swell, 3=movement, 4=fever)" });
+  const ivrConfirm = h("select", { class: "input" }, [["", "Read-back first (no confirm)"], ["1", "1 = Confirm & save"]].map(([v, lbl]) => h("option", { value: v }, lbl)));
+  const ivrLang = h("select", { class: "input" }, [["mr", "Marathi"], ["hi", "Hindi"], ["en", "English"]].map(([v, lbl]) => h("option", { value: v }, lbl)));
+  const ivrOut = h("pre", { class: "note mono small", style: "white-space:pre-wrap" }, "Trigger an IVR call step to preview voice prompts / TwiML.");
+
+  return h("section", { class: "page wide" },
+    h("h1", null, "Basic-Phone Simulator (SMS & IVR)"),
+    h("p", { class: "muted" }, "Live demo & training console for feature phones without internet. Uses the real backend SMS and IVR pipelines."),
+    h("div", { class: "split" },
+      h("div", { class: "card", style: "flex-direction:column;align-items:stretch" },
+        h("h2", null, "SMS Gateway"),
+        h("label", { class: "field" }, h("span", { class: "field-label" }, "From phone"), smsFrom),
+        h("label", { class: "field" }, h("span", { class: "field-label" }, "Message"), smsText),
+        h("div", { class: "chips" },
+          [["VISIT (High BP)", "VISIT ABCD2345 BP 152/102 HB 8.5 WK 34 SYM headache"], ["STATUS", "STATUS ABCD2345"], ["WITHDRAW", "WITHDRAW ABCD2345"]].map(([lbl, cmd]) =>
+            h("button", { type: "button", class: "chip-toggle", onclick: () => { smsText.value = cmd; } }, lbl))),
+        h("button", { class: "btn btn-primary", onclick: async () => {
+          try {
+            const r = await api("/api/admin/sim/sms", { method: "POST", body: { from: smsFrom.value, text: smsText.value } });
+            smsOut.textContent = JSON.stringify(r, null, 2);
+          } catch (e) { smsOut.textContent = e.message; }
+        } }, "Send simulated SMS"),
+        smsOut),
+      h("div", { class: "card", style: "flex-direction:column;align-items:stretch" },
+        h("h2", null, "IVR Voice Call (DTMF)"),
+        h("div", { class: "row" }, ivrFrom, ivrLang),
+        h("div", { class: "row" }, ivrAction, ivrCode),
+        h("div", { class: "row" }, ivrDigits, ivrConfirm),
+        h("div", { class: "row" },
+          h("button", { class: "btn btn-primary", onclick: async () => {
+            try {
+              const r = await api("/api/admin/sim/ivr?format=json", { method: "POST", body: {
+                from: ivrFrom.value, action: ivrAction.value, code: ivrCode.value, digits: ivrDigits.value,
+                confirm: ivrConfirm.value, lang: ivrLang.value, call_sid: "SIM-" + Date.now(),
+              } });
+              ivrOut.textContent = JSON.stringify(r, null, 2);
+            } catch (e) { ivrOut.textContent = e.message; }
+          } }, "Run IVR (JSON)"),
+          h("button", { class: "btn btn-secondary", onclick: async () => {
+            try {
+              const r = await api("/api/admin/sim/ivr?format=twiml", { method: "POST", raw: true, body: {
+                from: ivrFrom.value, action: ivrAction.value, code: ivrCode.value, digits: ivrDigits.value,
+                confirm: ivrConfirm.value, lang: ivrLang.value, call_sid: "SIM-" + Date.now(),
+              } });
+              ivrOut.textContent = await r.text();
+            } catch (e) { ivrOut.textContent = e.message; }
+          } }, "Preview TwiML XML")),
+        ivrOut)));
 }

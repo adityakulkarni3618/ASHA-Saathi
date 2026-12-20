@@ -3,17 +3,20 @@ import csv
 import io
 import json
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .. import audit, services
+from ..config import get_settings
 from ..db import get_db, iso
 from ..deps import require
 from ..models import PHC, AuditLog, Referral, SmsMessage, User, Village
-from ..schemas import PhcCreateIn, PhcPatchIn, UserCreateIn, UserPatchIn, VillageCreateIn
+from ..schemas import IvrInboundIn, PhcCreateIn, PhcPatchIn, SmsInboundIn, UserCreateIn, UserPatchIn, VillageCreateIn
 from ..security import encrypt, hash_password, mask_phone, normalize_phone, subject_hash
+from . import ivr as ivr_router
+from . import sms as sms_router
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
@@ -201,3 +204,20 @@ def export_audit_csv(user: User = Depends(require("officer", "admin")), db: Sess
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": 'attachment; filename="asha-saathi-audit.csv"'},
     )
+
+
+@router.post("/sim/sms")
+def sim_sms(body: SmsInboundIn, user: User = Depends(require("admin")), db: Session = Depends(get_db)):
+    """Admin-only interactive SMS simulator delegating to the real inbound SMS handler."""
+    return sms_router.inbound(body, x_webhook_secret=get_settings().sms_webhook_secret, db=db)
+
+
+@router.post("/sim/ivr")
+def sim_ivr(
+    body: IvrInboundIn,
+    format: str = Query(default="json", pattern="^(json|twiml)$"),
+    user: User = Depends(require("admin")),
+    db: Session = Depends(get_db),
+):
+    """Admin-only interactive IVR simulator delegating to the real inbound IVR handler."""
+    return ivr_router.inbound(body, format=format, x_webhook_secret=get_settings().sms_webhook_secret, db=db)
