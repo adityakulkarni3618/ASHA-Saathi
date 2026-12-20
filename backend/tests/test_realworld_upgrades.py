@@ -180,3 +180,23 @@ def test_secret_key_rotation_and_admin_phc_outbox_retry(client, asha, officer, a
     # Rotate back so subsequent test fixtures stay consistent
     rotate_key.rotate(db, new_key, old_key)
 
+
+def test_admin_simulator_preflight_and_channel_stats(client, asha, officer, admin):
+    from app import preflight
+
+    # Admin-only basic-phone simulator proxies
+    assert client.post("/api/admin/sim/sms", json={"from": "9000000001", "text": "x"}, headers=asha).status_code == 403
+    sim_sms = client.post("/api/admin/sim/sms", json={"from": "9000000001", "text": "x"}, headers=admin)
+    assert sim_sms.status_code == 200 and sim_sms.json()["reply"].startswith("ASHA Saathi:")
+    sim_ivr = client.post("/api/admin/sim/ivr?format=twiml", json={"from": "9000000001", "action": "welcome"}, headers=admin)
+    assert sim_ivr.status_code == 200 and "<Response>" in sim_ivr.text
+
+    # Enriched stats include SLA compliance & channel breakdown
+    st = client.get("/api/stats", headers=officer).json()
+    assert "sla_compliance_pct" in st and set(st["visits_7d_by_channel"]) == {"app", "voice", "sms", "ivr"}
+
+    # Pre-flight verification passes on healthy seeded DB
+    pf = preflight.check_preflight()
+    assert pf["ok"] is True and pf["db_connected"] is True and pf["audit_chain_ok"] is True
+
+

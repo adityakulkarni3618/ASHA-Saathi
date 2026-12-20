@@ -13,7 +13,11 @@ Use [docker-compose.prod.yml](../docker-compose.prod.yml) and [deploy/Caddyfile]
    ```bash
    docker compose -f docker-compose.prod.yml up -d --build
    ```
-4. Create the initial admin/PHC/ASHA accounts via `/api/admin/phcs`, `/api/admin/villages`, and `/api/admin/users` (or change default seeded passwords immediately via `POST /api/auth/password`).
+4. Run the automated pre-flight check inside the API container:
+   ```bash
+   docker compose -f docker-compose.prod.yml exec app python -m app.preflight
+   ```
+5. Create the initial admin/PHC/ASHA accounts via `/api/admin/phcs`, `/api/admin/villages`, and `/api/admin/users` (or change default seeded passwords immediately via `POST /api/auth/password`).
 
 ## 2. Database Backups & Restore Drill
 Run daily encrypted backups and test restore on a staging DB:

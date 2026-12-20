@@ -23,6 +23,7 @@ Interactive docs at `/docs` (OpenAPI). Summary:
 | `POST /api/ivr/inbound` | IVR gateway (secret header) | voice DTMF screening (`json` or `twiml` XML) |
 | `POST /api/admin/phcs`, `PATCH /api/admin/phcs/{id}` | admin | create/update PHCs and block coordinator alert numbers |
 | `POST /api/admin/outbox/retry` | admin | requeue and dispatch failed SMS messages |
+| `POST /api/admin/sim/sms`, `/sim/ivr` | admin | interactive SMS & IVR demo/training simulator |
 | `GET /healthz` · `GET /readyz` | ops | liveness; DB readiness |
 
 `create_woman` example:
