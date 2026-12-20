@@ -12,7 +12,16 @@ jobs:
       - run: pip install -r backend/requirements-dev.txt
       - name: Backend + JS/Python risk-engine parity tests
         run: cd backend && python -m pytest -q
-      - name: Alembic migration check
-        run: cd backend && DATABASE_URL=sqlite:///./ci_mig.db alembic upgrade head && rm -f ci_mig.db
+      - name: Alembic migration + seed + preflight check
+        run: |
+          cd backend
+          DATABASE_URL=sqlite:///./ci_mig.db alembic upgrade head
+          DATABASE_URL=sqlite:///./ci_mig.db python -m app.seed
+          DATABASE_URL=sqlite:///./ci_mig.db python -m app.preflight
+          rm -f ci_mig.db
+      - name: Docker Compose config validation
+        run: |
+          docker compose config -q
+          POSTGRES_PASSWORD=ci SECRET_KEY=ci-secret-key-at-least-32-chars-long SMS_WEBHOOK_SECRET=ci-hook docker compose -f docker-compose.prod.yml config -q
       - name: Frontend syntax check
         run: for f in frontend/js/*.js frontend/sw.js; do node --check "$f"; done

@@ -200,3 +200,17 @@ def test_admin_simulator_preflight_and_channel_stats(client, asha, officer, admi
     assert pf["ok"] is True and pf["db_connected"] is True and pf["audit_chain_ok"] is True
 
 
+def test_public_self_service_withdraw(client, asha, db):
+    reg = sync(client, asha, woman_op(phone="9123456789", code="SELF2345"))
+    code = reg[0]["data"]["code"]
+    # Wrong phone returns uniform 404
+    assert client.post("/api/public/withdraw", json={"code": code, "phone": "9999999999"}).status_code == 404
+    assert db.execute(select(Woman).where(Woman.code == code)).first() is not None
+    # Matching phone erases woman & visits
+    r = client.post("/api/public/withdraw", json={"code": code, "phone": "+91 91234 56789"})
+    assert r.status_code == 200 and r.json()["erased"] is True
+    assert db.execute(select(Woman).where(Woman.code == code)).first() is None
+    assert client.get(f"/api/public/status/{code}").status_code == 404
+
+
+

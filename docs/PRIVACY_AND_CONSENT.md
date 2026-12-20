@@ -22,7 +22,7 @@ Not collected: Aadhaar, address, photos, location, caste, religion, income.
 4. A `ConsentRecord` (pseudonymous) keeps proof of *given* and *withdrawn*, language, method and who recorded it.
 
 ## Withdrawal
-By the ASHA in the app, by SMS from the woman's own number (`WITHDRAW <CODE>`), or via her ASHA.
+By the ASHA in the app, by self-service on the public status page (code + registered mobile number), by SMS (`WITHDRAW <CODE>`), or by IVR.
 Effect: the woman, all visits, referrals and her queued SMS are **erased**. Only the pseudonymous
 consent record and a no-PII audit entry remain. Withdrawing twice is harmless.
 
