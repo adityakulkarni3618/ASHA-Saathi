@@ -87,6 +87,7 @@ export async function womanDetail(ctx, code) {
   const last = w.visits[0];
   const ref = last?.referral;
   const canMarkArrived = ref && ref.status === "approved" && (!ref.outcome || ref.outcome === "awaiting_arrival");
+  const eddIso = last?.weeks && last.visit_date ? new Date(new Date(last.visit_date).getTime() + (40 - last.weeks) * 7 * 86400000).toISOString() : null;
   return h("section", { class: "page" },
     h("button", { class: "btn btn-quiet no-print", onclick: () => ctx.go("/women") }, "‹ " + t("back")),
     h("h1", null, w.display_name),
@@ -97,8 +98,11 @@ export async function womanDetail(ctx, code) {
       codeBarcode(w.code),
       h("div", { class: "row" },
         h("span", { class: "chip" }, statusLabel(w)),
+        eddIso ? h("span", { class: "chip" }, t("edd_est", { d: fmtDate(eddIso) })) : null,
         w.next_visit_due ? h("span", { class: "chip" }, t("next_visit_on", { d: fmtDate(w.next_visit_due) })) : null,
+        ref?.external_ref ? h("span", { class: "chip" }, t("referral_pass", { ref: ref.external_ref })) : null,
         ref?.outcome ? h("span", { class: "chip" }, t("outcome_" + ref.outcome)) : null)),
+    ref?.decision_note ? h("p", { class: "note" }, ref.decision_note) : null,
     last ? [riskTile(last.risk, { big: true }), h("p", { class: "advice" }, t("adv_" + last.risk.advice)), reasonList(last.risk.reasons)] : h("p", { class: "empty" }, t("never_visited")),
     canMarkArrived ? h("button", { class: "btn btn-secondary no-print", onclick: async (e) => {
       e.currentTarget.disabled = true;
@@ -117,9 +121,10 @@ export async function womanDetail(ctx, code) {
       h("button", { class: "btn btn-quiet", onclick: () => window.print() }, t("print_card"))),
     w.visits.length ? h("h2", null, t("history")) : null,
     h("div", { class: "stack" }, w.visits.map((v) => h("div", { class: "card visit-row" },
-      riskDot(v.risk.level, v.risk.uncertain), h("span", null, fmtDate(v.visit_date)),
-      h("span", { class: "muted" }, [v.bp_sys ? `BP ${v.bp_sys}/${v.bp_dia}` : null, v.hb ? `Hb ${v.hb}` : null].filter(Boolean).join("  ")),
-      h("span", { class: "chip" }, v.state === "queued" ? t("queued_state") : t("sent_state"))))),
+      riskDot(v.risk.level, v.risk.uncertain),
+      h("span", null, fmtDate(v.visit_date) + (v.weeks ? ` · ${t("weeks_short", { n: v.weeks })}` : "")),
+      h("span", { class: "muted" }, [v.bp_sys ? `BP ${v.bp_sys}/${v.bp_dia}` : null, v.hb ? `Hb ${v.hb}` : null, v.symptoms?.length ? v.symptoms.map((s) => symptomName(s)).join(", ") : null].filter(Boolean).join(" · ")),
+      h("span", { class: "chip" }, (v.entered_via ? v.entered_via + " · " : "") + (v.state === "queued" ? t("queued_state") : t("sent_state")))))),
     h("button", { class: "btn btn-danger-quiet no-print", onclick: async () => {
       if (await confirmDialog({ title: t("withdraw_title"), body: t("withdraw_body"), confirmLabel: t("withdraw_confirm"), danger: true })) {
         await withdrawWoman(w.code); toast(t("withdraw_done"), "ok"); ctx.go("/women");

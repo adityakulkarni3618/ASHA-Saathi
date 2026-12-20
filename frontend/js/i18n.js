@@ -50,6 +50,7 @@ const S = {
     lmp_date: "LMP date (optional, auto-fills weeks)", lmp_hint: "Pick the first day of her last period from her MCP card.",
     stat_total: "Registered", stat_attention: "Attention", stat_due: "Due / Overdue",
     backup_queue: "Download offline backup", bp_guide: "Normal < 130/85 · High >= 140/90 · Critical >= 160/110",
+    edd_est: "Est. due date: {d}", referral_pass: "Referral pass: {ref}",
   },
   mr: {
     app_name: "आशा साथी", tagline: "प्रत्येक गरोदर महिलेसाठी तपासणीचा साथी",
@@ -101,6 +102,7 @@ const S = {
     lmp_date: "शेवटची पाळी तारीख (ऐच्छिक – आठवडे आपोआप मोजले जातील)", lmp_hint: "MCP कार्डवरून तारीख निवडा.",
     stat_total: "नोंदणी", stat_attention: "लक्ष द्या", stat_due: "भेट बाकी",
     backup_queue: "ऑफलाइन बॅकअप डाउनलोड करा", bp_guide: "सामान्य < 130/85 · जास्त >= 140/90 · तातडी >= 160/110",
+    edd_est: "अंदाजे प्रसूती तारीख: {d}", referral_pass: "रेफरल पास: {ref}",
   },
   hi: {
     app_name: "आशा साथी", tagline: "हर गर्भवती महिला के लिए जाँच का साथी",
@@ -152,6 +154,7 @@ const S = {
     lmp_date: "आख़िरी माहवारी तारीख़ (वैकल्पिक – सप्ताह अपने आप भरेंगे)", lmp_hint: "MCP कार्ड से तारीख़ चुनें।",
     stat_total: "पंजीकृत", stat_attention: "ध्यान दें", stat_due: "बकाया",
     backup_queue: "ऑफ़लाइन बैकअप डाउनलोड करें", bp_guide: "सामान्य < 130/85 · ज़्यादा >= 140/90 · गंभीर >= 160/110",
+    edd_est: "अनुमानित प्रसव तिथि: {d}", referral_pass: "रेफरल पास: {ref}",
   },
 };
 
