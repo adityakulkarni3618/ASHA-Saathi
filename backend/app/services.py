@@ -269,7 +269,7 @@ def record_visit(db: Session, actor: User, op: dict) -> tuple[Visit, bool]:
     captured = _parse_dt(op.get("captured_at"), now)
     visit_date = min(_parse_dt(op.get("visit_date"), captured), now + timedelta(days=1))
     symptoms = [s for s in (op.get("symptoms") or []) if isinstance(s, str)]
-    via = op.get("entered_via") if op.get("entered_via") in ("app", "voice", "sms") else "app"
+    via = op.get("entered_via") if op.get("entered_via") in ("app", "voice", "sms", "ivr") else "app"
     readback = bool(op.get("readback_confirmed", True))
 
     def _int(x):

@@ -46,7 +46,7 @@ class VisitOp(BaseModel):
     bp_dia: int | None = None
     hb: float | None = None
     symptoms: list[str] = Field(default_factory=list, max_length=20)
-    entered_via: Literal["app", "voice", "sms"] = "app"
+    entered_via: Literal["app", "voice", "sms", "ivr"] = "app"
     readback_confirmed: bool = True
     assisted: bool = False
 
@@ -106,3 +106,35 @@ class UserPatchIn(BaseModel):
 class VillageCreateIn(BaseModel):
     name: str = Field(min_length=2, max_length=120)
     phc_id: int
+
+
+class PhcCreateIn(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    block: str = Field(default="", max_length=80)
+    district: str = Field(default="", max_length=80)
+    coordinator_name: str = Field(default="", max_length=120)
+    coordinator_phone: str | None = Field(default=None, max_length=20)
+
+
+class PhcPatchIn(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=120)
+    block: str | None = Field(default=None, max_length=80)
+    district: str | None = Field(default=None, max_length=80)
+    coordinator_name: str | None = Field(default=None, max_length=120)
+    coordinator_phone: str | None = Field(default=None, max_length=20)
+
+
+class IvrInboundIn(BaseModel):
+    caller: str = Field(alias="from", max_length=20)
+    call_sid: str = Field(default="", max_length=64)
+    action: Literal["welcome", "screen", "status", "withdraw"] = "welcome"
+    code: str = Field(default="", max_length=16)
+    digits: str = Field(default="", max_length=20)
+    confirm: str = Field(default="", max_length=4)
+    lang: str = Field(default="", max_length=4)
+    bp_sys: int | None = None
+    bp_dia: int | None = None
+    hb: float | None = None
+    weeks: int | None = None
+
+    model_config = {"populate_by_name": True}

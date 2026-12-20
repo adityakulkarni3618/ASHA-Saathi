@@ -83,7 +83,7 @@ class Visit(Base):
     bp_dia: Mapped[int | None] = mapped_column(Integer, nullable=True)
     hb: Mapped[float | None] = mapped_column(Float, nullable=True)
     symptoms: Mapped[list] = mapped_column(JSON, default=list)
-    entered_via: Mapped[str] = mapped_column(String(10), default="app")  # app | voice | sms
+    entered_via: Mapped[str] = mapped_column(String(10), default="app")  # app | voice | sms | ivr
     readback_confirmed: Mapped[bool] = mapped_column(Boolean, default=True)
     assisted: Mapped[bool] = mapped_column(Boolean, default=False)
 

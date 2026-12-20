@@ -14,7 +14,7 @@ from sqlalchemy import text
 from . import __version__, services
 from .config import DEFAULT_SECRET, DEFAULT_SMS_SECRET, get_settings
 from .db import Base, SessionLocal, engine
-from .routers import admin, auth, field, officer, public, sms
+from .routers import admin, auth, field, ivr, officer, public, sms
 
 log = logging.getLogger("asha")
 settings = get_settings()
@@ -121,7 +121,7 @@ def readyz():
         return JSONResponse({"ok": False, "db": "unavailable"}, status_code=503)
 
 
-for r in (auth.router, field.router, officer.router, public.router, sms.router, admin.router):
+for r in (auth.router, field.router, officer.router, public.router, sms.router, ivr.router, admin.router):
     app.include_router(r)
 
 _frontend = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", settings.frontend_dir))
