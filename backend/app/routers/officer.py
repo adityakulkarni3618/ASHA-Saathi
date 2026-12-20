@@ -74,6 +74,8 @@ def stats(user: User = Depends(require("officer", "admin")), db: Session = Depen
     esc = db.execute(_scope(select(func.count(Referral.id)), Referral, user).where(Referral.escalated_at.is_not(None))).scalar_one()
     decided = db.execute(_scope(select(Referral), Referral, user).where(Referral.decided_at.is_not(None))).scalars().all()
     mins = [(r.decided_at - r.created_at).total_seconds() / 60 for r in decided]
+    on_time = sum(1 for r in decided if r.decided_at <= r.due_at)
+    sla_pct = round((on_time / len(decided)) * 100, 1) if decided else None
     outcomes: dict[str, int] = {}
     for r in decided:
         if r.status == "approved":
@@ -81,14 +83,19 @@ def stats(user: User = Depends(require("officer", "admin")), db: Session = Depen
             outcomes[k] = outcomes.get(k, 0) + 1
     week_ago = now - timedelta(days=7)
     vq = select(Visit.risk_level, func.count(Visit.id)).join(Woman, Woman.id == Visit.woman_id).where(Visit.visit_date >= week_ago)
+    cq = select(Visit.entered_via, func.count(Visit.id)).join(Woman, Woman.id == Visit.woman_id).where(Visit.visit_date >= week_ago)
     if user.role != "admin":
         vq = vq.where(Woman.phc_id == user.phc_id)
+        cq = cq.where(Woman.phc_id == user.phc_id)
     by_level = dict(db.execute(vq.group_by(Visit.risk_level)).all())
+    by_channel = dict(db.execute(cq.group_by(Visit.entered_via)).all())
     withdrawn = db.execute(select(func.count(ConsentRecord.id)).where(ConsentRecord.event == "withdrawn")).scalar_one()
     return {
         "women": women, "overdue_revisits": overdue_revisits, "pending": pend, "escalated_total": esc, "decided": len(decided),
         "median_minutes_to_decision": round(sorted(mins)[len(mins) // 2], 1) if mins else None,
+        "sla_compliance_pct": sla_pct,
         "visits_7d_by_level": {k: by_level.get(k, 0) for k in ("low", "watch", "high")},
+        "visits_7d_by_channel": {k: by_channel.get(k, 0) for k in ("app", "voice", "sms", "ivr")},
         "outcomes": outcomes,
         "consent_withdrawals": withdrawn,
     }

@@ -1,0 +1,61 @@
+"""Operational pre-flight verification for ASHA Saathi deployments.
+
+Run before starting or promoting a production deployment:
+
+    python -m app.preflight
+"""
+import json
+import os
+import sys
+
+from sqlalchemy import inspect, text
+
+from . import audit
+from .config import DEFAULT_SECRET, DEFAULT_SMS_SECRET, get_settings
+from .db import SessionLocal, engine
+
+
+def check_preflight() -> dict:
+    s = get_settings()
+    checks: dict[str, object] = {"environment": s.environment}
+    ok = True
+
+    try:
+        with SessionLocal() as db:
+            db.execute(text("SELECT 1"))
+            tables = set(inspect(engine).get_table_names())
+            checks["db_connected"] = True
+            checks["tables_present"] = len(tables) >= 9
+            if not checks["tables_present"]:
+                ok = False
+            chain = audit.verify_chain(db)
+            checks["audit_chain_ok"] = chain["ok"]
+            checks["audit_entries"] = chain["checked"]
+            if not chain["ok"]:
+                ok = False
+    except Exception as exc:
+        checks["db_connected"] = False
+        checks["db_error"] = str(exc)
+        ok = False
+
+    if s.is_production:
+        strong_key = s.secret_key != DEFAULT_SECRET and len(s.secret_key) >= 32
+        strong_hook = s.sms_webhook_secret not in (DEFAULT_SMS_SECRET, "change-me", "")
+        checks["production_secret_key_ok"] = strong_key
+        checks["production_webhook_secret_ok"] = strong_hook
+        if not (strong_key and strong_hook):
+            ok = False
+
+    checks["risk_model_present"] = os.path.exists(s.risk_model_path)
+    checks["ok"] = ok
+    return checks
+
+
+def main():
+    res = check_preflight()
+    print(json.dumps(res, indent=2))
+    sys.exit(0 if res["ok"] else 1)
+
+
+if __name__ == "__main__":
+    main()
