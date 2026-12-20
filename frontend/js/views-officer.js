@@ -38,6 +38,47 @@ function trendBadge(tr) {
   return h("p", { class: "note small" }, `Change since ${fmtDate(tr.prev_visit_date)}: ${parts.join(" · ")}`);
 }
 
+function trendSparkline(v, history) {
+  const pts = [
+    ...history.slice().reverse().map((x) => ({
+      sys: x.bp ? Number(String(x.bp).split("/")[0]) : null,
+      hb: x.hb,
+    })),
+    { sys: v.bp_sys, hb: v.hb },
+  ].filter((p) => p.sys != null || p.hb != null);
+  if (pts.length < 2) return null;
+
+  const NS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("viewBox", "0 0 260 66");
+  svg.setAttribute("class", "spark");
+  svg.setAttribute("aria-label", "Vitals trend across recent visits");
+
+  const drawSeries = (vals, minV, maxV, color) => {
+    const valid = vals.map((val, i) => (val == null ? null : { x: 12 + (i * 236) / Math.max(1, vals.length - 1), y: 56 - ((Math.max(minV, Math.min(maxV, val)) - minV) / (maxV - minV)) * 44 })).filter(Boolean);
+    if (valid.length < 2) return;
+    const poly = document.createElementNS(NS, "polyline");
+    poly.setAttribute("fill", "none");
+    poly.setAttribute("stroke", color);
+    poly.setAttribute("stroke-width", "2.5");
+    poly.setAttribute("points", valid.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" "));
+    svg.append(poly);
+    valid.forEach((p) => {
+      const c = document.createElementNS(NS, "circle");
+      c.setAttribute("cx", p.x.toFixed(1)); c.setAttribute("cy", p.y.toFixed(1)); c.setAttribute("r", "3.2");
+      c.setAttribute("fill", color);
+      svg.append(c);
+    });
+  };
+  drawSeries(pts.map((p) => p.sys), 80, 180, "#a8221b");
+  drawSeries(pts.map((p) => p.hb), 5, 14, "#0b5d51");
+  return h("div", { class: "spark-wrap" },
+    svg,
+    h("div", { class: "row small muted" },
+      h("span", { style: "color:#a8221b;font-weight:700" }, "● Systolic BP"),
+      h("span", { style: "color:#0b5d51;font-weight:700" }, "● Haemoglobin")));
+}
+
 function readings(v) {
   const rows = [["Weeks pregnant", v.weeks ?? "–"], ["Blood pressure", v.bp_sys ? `${v.bp_sys}/${v.bp_dia}` : "not measured"], ["Haemoglobin", v.hb ?? "not measured"],
     ["Danger signs", v.symptoms.length ? v.symptoms.map((s) => symptomName(s, "en")).join(", ") : "none"], ["Entered via", v.entered_via + (v.assisted ? " (assisted)" : "")], ["Visit", fmtDateTime(v.visit_date)]];
@@ -102,6 +143,7 @@ function caseDetail(c, refresh) {
       slaBadge(c)),
     riskTile(risk, { big: true }),
     trendBadge(c.trend),
+    trendSparkline(v, c.history),
     h("section", null, h("h3", null, "Why the system flagged this"), reasonList(risk.reasons, "en"),
       h("p", { class: "muted small" }, `Score ${risk.score}/100 · confidence ${risk.confidence}% · engine ${risk.version}`)),
     h("section", null, h("h3", null, "This visit"), readings(v)),
@@ -216,9 +258,17 @@ export async function stats() {
     Object.keys(o).length ? [h("h2", null, "Referral outcomes"), h("div", { class: "stats" }, Object.entries(o).map(([k, v]) => card(OUTCOME_LABELS[k] || k, v)))] : null);
 }
 
-export async function outbox() {
+export async function outbox(ctx) {
   const rows = await api("/api/outbox");
-  return h("section", { class: "page wide" }, h("h1", null, "SMS outbox"), h("p", { class: "muted" }, "Numbers are masked; messages carry no clinical readings."),
+  return h("section", { class: "page wide" },
+    h("div", { class: "row", style: "justify-content:space-between;align-items:center" },
+      h("h1", null, "SMS outbox"),
+      h("button", { class: "btn btn-secondary", onclick: async () => {
+        const r = await api("/api/admin/outbox/retry", { method: "POST" });
+        toast(`Requeued ${r.requeued}, sent ${r.sent}`, "ok");
+        ctx.render();
+      } }, "Retry failed SMS")),
+    h("p", { class: "muted" }, "Numbers are masked; messages carry no clinical readings."),
     h("table", { class: "table" }, h("thead", null, h("tr", null, ["Time", "To", "Purpose", "Status", "Ref / Error", "Message"].map((x) => h("th", null, x)))),
       h("tbody", null, rows.map((m) => h("tr", null, h("td", null, fmtDateTime(m.at)), h("td", { class: "mono" }, m.to), h("td", null, m.purpose), h("td", null, `${m.status} (${m.attempts})`),
         h("td", { class: "mono small" }, m.last_error || m.provider_ref || "–"), h("td", null, m.body))))));
@@ -239,6 +289,12 @@ export async function adminView(ctx) {
 
   const vName = h("input", { class: "input", placeholder: "New village name" });
   const vPhc = h("select", { class: "input" }, phcs.map((p) => h("option", { value: p.id }, p.name)));
+
+  const pName = h("input", { class: "input", placeholder: "PHC name" });
+  const pBlock = h("input", { class: "input", placeholder: "Block" });
+  const pDist = h("input", { class: "input", placeholder: "District" });
+  const pCoord = h("input", { class: "input", placeholder: "Block coordinator name" });
+  const pPhone = h("input", { class: "input", placeholder: "Coordinator mobile (for SLA alerts)" });
 
   root.append(
     h("div", { class: "row", style: "justify-content:space-between;align-items:center" },
@@ -277,6 +333,18 @@ export async function adminView(ctx) {
       catch (e) { toast(e.message, "err"); }
     } }, "Add village")),
     h("div", { class: "chips" }, villages.map((v) => h("span", { class: "chip" }, `${v.name} (PHC #${v.phc_id})`))),
+    h("h2", null, "PHCs & Block Coordinators"),
+    h("div", { class: "card", style: "flex-direction:column;align-items:stretch" },
+      h("div", { class: "row" }, pName, pBlock, pDist, pCoord, pPhone),
+      h("button", { class: "btn btn-secondary", onclick: async () => {
+        try {
+          await api("/api/admin/phcs", { method: "POST", body: { name: pName.value, block: pBlock.value, district: pDist.value, coordinator_name: pCoord.value, coordinator_phone: pPhone.value || null } });
+          toast("PHC added", "ok"); ctx.render();
+        } catch (e) { toast(e.message, "err"); }
+      } }, "Add PHC")),
+    h("table", { class: "table" },
+      h("thead", null, h("tr", null, ["ID", "PHC", "Block", "District", "Coordinator", "Alert Phone"].map((x) => h("th", null, x)))),
+      h("tbody", null, phcs.map((p) => h("tr", null, h("td", null, p.id), h("td", null, p.name), h("td", null, p.block || "–"), h("td", null, p.district || "–"), h("td", null, p.coordinator_name || "–"), h("td", null, p.has_coordinator_phone ? "Configured" : "None"))))),
   );
   return root;
 }
