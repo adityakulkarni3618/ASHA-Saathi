@@ -18,8 +18,8 @@ phone-call chain, and the doctor sees nothing in advance.
 ## What it does
 | Who | What happens |
 |---|---|
-| **ASHA** (phone, offline-capable PWA) | Reads a consent script aloud, registers the woman, records a visit by form or voice, gets an instant Low / Watch / High / *Not sure* result with plain-language reasons and a one-tap **108** button for critical signs. Everything works with no network and syncs later without losing or duplicating a visit. |
-| **Basic phone** | `VISIT <CODE> BP 150/100 HB 8.5 WK 34 SYM headache` by SMS; `STATUS <CODE>`; `WITHDRAW <CODE>`. |
+| **ASHA** (phone, offline-capable PWA) | Reads (or plays aloud) a consent script, registers the woman, records a visit by form, LMP auto-calculator, offline dictation, or voice with read-back, gets an instant Low / Watch / High / *Not sure* result (with audio read-aloud) and a one-tap **108** button for critical signs. Everything works with no network and syncs later without losing or duplicating a visit. |
+| **Basic phone** | `VISIT <CODE> BP 150/100 HB 8.5 WK 34 SYM headache` by SMS; `STATUS <CODE>`; `WITHDRAW <CODE>`; plus DTMF **IVR** webhook (`/api/ivr/inbound`, JSON or TwiML) with read-back confirmation. |
 | **PHC officer** (web dashboard) | Review queue sorted by danger, with reasons, readings, history and a countdown. **Approve** or **do not refer** (with a reason). Nothing is sent to the facility until a human approves. |
 | **The woman** | SMS status: *Under review → Referred / Reviewed*. Can check by code, and can withdraw consent at any time: her data is then erased. |
 | **Admin / auditor** | Hash-chained audit trail with tamper check, SMS outbox, programme stats. |
@@ -75,6 +75,6 @@ docs/      architecture, privacy, pillar map, failure drill, clinical safety, ro
 
 ## Known limits (honest list)
 - Clinical thresholds need sign-off from the programme's medical officer; Marathi/Hindi text needs review by an ASHA trainer.
-- External systems (ABDM, PHC referral, SMS gateway, 108) default to `mock` adapters; real HTTP adapters (`msg91`, `twilio`, `webhook`, `fhir_webhook`, `abdm` sandbox) are implemented behind env config and require credentials + DLT/sandbox registration. **IVR is not implemented** (SMS is the basic-phone channel in this build).
+- External systems (ABDM, PHC referral, SMS gateway, IVR gateway, 108) default to `mock` / webhook adapters; live HTTP adapters (`msg91`, `twilio`, `webhook`, `fhir_webhook`, `abdm` sandbox, `ivr` TwiML/JSON) require carrier credentials + DLT/sandbox registration.
 - Browser live speech recognition needs a network; offline voice typing works via Android keyboard dictation in the offline NLU box, and server-side Whisper (`faster-whisper`) requires installing the optional package.
-- Database migrations are managed with Alembic (`alembic upgrade head`); ensure `ENVIRONMENT=production`, a strong `SECRET_KEY`, `SMS_WEBHOOK_SECRET`, a DPDP Act 2023 / health-data compliance review, and a security review before live clinical use.
+- Database migrations are managed with Alembic (`alembic upgrade head`), and `SECRET_KEY` rotation is supported via `python -m app.rotate_key`. Complete a DPDP Act 2023 DPIA, security penetration test, and DPA with the health department before live clinical use (see [docs/DEPLOYMENT_AND_SECURITY.md](docs/DEPLOYMENT_AND_SECURITY.md)).

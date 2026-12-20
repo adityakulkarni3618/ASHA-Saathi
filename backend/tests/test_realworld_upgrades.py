@@ -119,3 +119,64 @@ def test_alembic_upgrade_head_and_worker_tick(client, asha, db):
     db.commit()
     esc, sent = worker.run_once()
     assert esc >= 1 or sent >= 0
+
+
+def test_ivr_screening_readback_confirm_twiml_and_withdraw(client, asha, db):
+    reg = sync(client, asha, woman_op(phone="9666666666", code="IVRW2345"))
+    code = reg[0]["data"]["code"]
+    hdr = {"X-Webhook-Secret": "hook"}
+
+    # Bad secret rejected
+    assert client.post("/api/ivr/inbound", json={"from": "9000000001", "action": "welcome"}, headers={"X-Webhook-Secret": "bad"}).status_code == 401
+
+    # Welcome TwiML XML
+    w_xml = client.post("/api/ivr/inbound?format=twiml", json={"from": "9000000001", "action": "welcome"}, headers=hdr)
+    assert w_xml.status_code == 200 and "application/xml" in w_xml.headers["content-type"] and "<Gather" in w_xml.text
+
+    # Unconfirmed screening asks for read-back confirmation (confirm=1)
+    rb = client.post("/api/ivr/inbound", json={"from": "9000000001", "action": "screen", "code": code, "digits": "12", "call_sid": "CA101"}, headers=hdr).json()
+    assert rb["needs_confirm"] is True and "vaginal_bleeding" in rb["symptoms"]
+
+    # Confirmed screening saves visit and is idempotent on call_sid replay
+    ok = client.post("/api/ivr/inbound", json={"from": "9000000001", "action": "screen", "code": code, "digits": "1", "confirm": "1", "call_sid": "CA101", "bp_sys": 152, "bp_dia": 100}, headers=hdr).json()
+    assert ok["ok"] is True and ok["risk_level"] == "high" and ok["advice"] == "call_108" and ok["duplicate"] is False
+    again = client.post("/api/ivr/inbound", json={"from": "9000000001", "action": "screen", "code": code, "digits": "1", "confirm": "1", "call_sid": "CA101", "bp_sys": 152, "bp_dia": 100}, headers=hdr).json()
+    assert again["duplicate"] is True
+
+    # Status check and consent withdrawal via IVR
+    st = client.post("/api/ivr/inbound", json={"from": "9666666666", "action": "status", "code": code}, headers=hdr).json()
+    assert st["ok"] is True and st["status"] == "Under review"
+    wd = client.post("/api/ivr/inbound", json={"from": "9666666666", "action": "withdraw", "code": code}, headers=hdr).json()
+    assert wd["ok"] is True
+    assert db.execute(select(Woman).where(Woman.code == code)).first() is None
+
+
+def test_secret_key_rotation_and_admin_phc_outbox_retry(client, asha, officer, admin, db):
+    from app import audit, rotate_key, security
+    from app.config import get_settings
+    from app.models import SmsMessage
+
+    # Create PHC & update coordinator phone
+    p = client.post("/api/admin/phcs", json={
+        "name": "Rural PHC North", "block": "North", "district": "Pune",
+        "coordinator_name": "Coord Two", "coordinator_phone": "9777777777",
+    }, headers=admin)
+    assert p.status_code == 201 and p.json()["has_coordinator_phone"] is True
+    assert client.patch(f"/api/admin/phcs/{p.json()['id']}", json={"coordinator_name": "Coord Updated"}, headers=admin).json()["coordinator_name"] == "Coord Updated"
+
+    # Retry failed SMS outbox
+    db.add(SmsMessage(to_enc=security.encrypt("9111111111"), to_masked="XXXXXX1111", body="test", purpose="test", status="failed", attempts=5))
+    db.commit()
+    retry = client.post("/api/admin/outbox/retry", headers=admin)
+    assert retry.status_code == 200 and retry.json()["requeued"] >= 1
+
+    # Rotate secret key and verify audit chain + decryption remain valid
+    sync(client, asha, woman_op(phone="9888888888", code="ROTA2345"))
+    old_key = get_settings().secret_key
+    new_key = "rotated-production-secret-key-at-least-32-chars!"
+    res = rotate_key.rotate(db, old_key, new_key)
+    assert res["women"] >= 1 and res["audit"] >= 1
+    assert audit.verify_chain(db)["ok"] is True
+    # Rotate back so subsequent test fixtures stay consistent
+    rotate_key.rotate(db, new_key, old_key)
+

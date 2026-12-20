@@ -20,6 +20,9 @@ Interactive docs at `/docs` (OpenAPI). Summary:
 | `GET /api/admin/export/referrals.csv`, `/audit.csv` | officer/admin | de-identified CSV exports |
 | `GET /api/public/status/{code}` | anyone | one status word |
 | `POST /api/sms/inbound` | SMS gateway (secret header) | `VISIT` / `STATUS` / `WITHDRAW` |
+| `POST /api/ivr/inbound` | IVR gateway (secret header) | voice DTMF screening (`json` or `twiml` XML) |
+| `POST /api/admin/phcs`, `PATCH /api/admin/phcs/{id}` | admin | create/update PHCs and block coordinator alert numbers |
+| `POST /api/admin/outbox/retry` | admin | requeue and dispatch failed SMS messages |
 | `GET /healthz` · `GET /readyz` | ops | liveness; DB readiness |
 
 `create_woman` example:

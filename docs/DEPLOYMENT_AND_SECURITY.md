@@ -1,0 +1,42 @@
+# Deployment, Security & Operations Runbook
+
+## 1. Production Stack (HTTPS + PostgreSQL + Redis + Worker)
+Service Workers (offline PWA) and microphone capture require **HTTPS** on mobile browsers.
+Use [docker-compose.prod.yml](../docker-compose.prod.yml) and [deploy/Caddyfile](../deploy/Caddyfile):
+1. Host in an India region (e.g., Mumbai/Hyderabad) with encrypted block storage.
+2. Create `.env` from [.env.example](../.env.example) with:
+   - `ENVIRONMENT=production`
+   - `SECRET_KEY` (at least 32 random bytes, e.g. `openssl rand -hex 32`)
+   - `SMS_WEBHOOK_SECRET` (strong random shared token for SMS/IVR gateway webhooks)
+   - `SEED_ON_START=false`
+3. Start the stack:
+   ```bash
+   docker compose -f docker-compose.prod.yml up -d --build
+   ```
+4. Create the initial admin/PHC/ASHA accounts via `/api/admin/phcs`, `/api/admin/villages`, and `/api/admin/users` (or change default seeded passwords immediately via `POST /api/auth/password`).
+
+## 2. Database Backups & Restore Drill
+Run daily encrypted backups and test restore on a staging DB:
+```bash
+docker compose -f docker-compose.prod.yml exec -T db pg_dump -U asha asha | gzip > backup_$(date +%F).sql.gz
+```
+
+## 3. Rotating `SECRET_KEY` Safely
+`SECRET_KEY` protects JWT signing, Fernet phone encryption, and HMAC pseudonyms in `consent_records` and `audit_log`.
+To rotate without breaking `/api/audit/verify` or decrypting existing phone numbers:
+```bash
+cd backend
+python -m app.rotate_key --old-key "<OLD_KEY>" --new-key "<NEW_KEY>"
+```
+Then update `SECRET_KEY=<NEW_KEY>` in `.env` and restart `app` and `worker`.
+
+## 4. Basic-Phone SMS & IVR Gateway Setup
+- **Outbound SMS:** Register DLT Entity + Template IDs for templates in `backend/app/sms_templates.py`, then set `SMS_PROVIDER=msg91` (or `twilio` / `webhook`).
+- **Inbound SMS:** Point gateway webhook to `POST /api/sms/inbound` with header `X-Webhook-Secret: <SMS_WEBHOOK_SECRET>`.
+- **Inbound IVR:** Point Exotel/Twilio voice webhook to `POST /api/ivr/inbound?format=twiml` with header `X-Webhook-Secret: <SMS_WEBHOOK_SECRET>`.
+
+## 5. DPDP Act 2023 & Clinical Governance Checklist (Before Live Patients)
+- [ ] Medical Officer sign-off on all rules and thresholds in [CLINICAL_SAFETY.md](CLINICAL_SAFETY.md) (`rules-1.1`).
+- [ ] Native Marathi & Hindi review of [i18n.js](../frontend/js/i18n.js), [sms_templates.py](../backend/app/sms_templates.py), and [ivr.py](../backend/app/routers/ivr.py).
+- [ ] Data Protection Impact Assessment (DPIA) and Data Processing Agreement (DPA) with the district/state health department.
+- [ ] Periodic audit integrity job verifying `GET /api/audit/verify` returns `{"ok": true}`.

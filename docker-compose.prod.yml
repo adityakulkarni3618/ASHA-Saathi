@@ -1,0 +1,84 @@
+# Production deployment stack: Caddy (TLS) + FastAPI + Worker + PostgreSQL + Redis.
+# Usage:
+#   1. Copy .env.example to .env and set DOMAIN, POSTGRES_PASSWORD, SECRET_KEY (32+ chars), SMS_WEBHOOK_SECRET.
+#   2. docker compose -f docker-compose.prod.yml up -d --build
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-asha}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-asha}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-asha}"]
+      interval: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 5
+
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    environment:
+      ENVIRONMENT: production
+      DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-asha}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-asha}
+      REDIS_URL: redis://redis:6379/0
+      SECRET_KEY: ${SECRET_KEY:?Set 32+ char SECRET_KEY in .env}
+      SMS_WEBHOOK_SECRET: ${SMS_WEBHOOK_SECRET:?Set SMS_WEBHOOK_SECRET in .env}
+      RUN_BACKGROUND_WORKER: "false"
+      SEED_ON_START: "false"
+      SMS_PROVIDER: ${SMS_PROVIDER:-mock}
+      PHC_PROVIDER: ${PHC_PROVIDER:-mock}
+      ABDM_PROVIDER: ${ABDM_PROVIDER:-mock}
+
+  worker:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db: { condition: service_healthy }
+      app: { condition: service_started }
+    command: ["python", "-m", "app.worker"]
+    environment:
+      ENVIRONMENT: production
+      DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-asha}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-asha}
+      SECRET_KEY: ${SECRET_KEY}
+      SMS_PROVIDER: ${SMS_PROVIDER:-mock}
+      MSG91_AUTH_KEY: ${MSG91_AUTH_KEY:-}
+      MSG91_SENDER_ID: ${MSG91_SENDER_ID:-ASHASA}
+      MSG91_TEMPLATE_ID: ${MSG91_TEMPLATE_ID:-}
+      TWILIO_ACCOUNT_SID: ${TWILIO_ACCOUNT_SID:-}
+      TWILIO_AUTH_TOKEN: ${TWILIO_AUTH_TOKEN:-}
+      TWILIO_FROM_NUMBER: ${TWILIO_FROM_NUMBER:-}
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - app
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  pgdata: {}
+  caddy_data: {}
+  caddy_config: {}
