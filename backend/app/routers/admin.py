@@ -8,11 +8,11 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .. import audit
+from .. import audit, services
 from ..db import get_db, iso
 from ..deps import require
-from ..models import PHC, AuditLog, Referral, User, Village
-from ..schemas import UserCreateIn, UserPatchIn, VillageCreateIn
+from ..models import PHC, AuditLog, Referral, SmsMessage, User, Village
+from ..schemas import PhcCreateIn, PhcPatchIn, UserCreateIn, UserPatchIn, VillageCreateIn
 from ..security import encrypt, hash_password, mask_phone, normalize_phone, subject_hash
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -26,10 +26,67 @@ def _admin_user_view(u: User) -> dict:
     }
 
 
+def _phc_view(p: PHC) -> dict:
+    return {
+        "id": p.id, "name": p.name, "block": p.block, "district": p.district,
+        "coordinator_name": p.coordinator_name, "has_coordinator_phone": bool(p.coordinator_phone_enc),
+    }
+
+
 @router.get("/phcs")
 def list_phcs(user: User = Depends(require("admin")), db: Session = Depends(get_db)):
     rows = db.execute(select(PHC).order_by(PHC.id)).scalars().all()
-    return [{"id": p.id, "name": p.name, "block": p.block, "district": p.district, "coordinator_name": p.coordinator_name} for p in rows]
+    return [_phc_view(p) for p in rows]
+
+
+@router.post("/phcs", status_code=201)
+def create_phc(body: PhcCreateIn, user: User = Depends(require("admin")), db: Session = Depends(get_db)):
+    phone = normalize_phone(body.coordinator_phone)
+    p = PHC(
+        name=body.name.strip(),
+        block=body.block.strip(),
+        district=body.district.strip(),
+        coordinator_name=body.coordinator_name.strip(),
+        coordinator_phone_enc=encrypt(phone),
+    )
+    db.add(p)
+    db.flush()
+    audit.log(db, user, "phc_created", "phc", str(p.id), {"block": p.block, "district": p.district})
+    db.commit()
+    return _phc_view(p)
+
+
+@router.patch("/phcs/{phc_id}")
+def patch_phc(phc_id: int, body: PhcPatchIn, user: User = Depends(require("admin")), db: Session = Depends(get_db)):
+    p = db.get(PHC, phc_id)
+    if p is None:
+        raise HTTPException(404, "PHC not found")
+    if body.name is not None:
+        p.name = body.name.strip()
+    if body.block is not None:
+        p.block = body.block.strip()
+    if body.district is not None:
+        p.district = body.district.strip()
+    if body.coordinator_name is not None:
+        p.coordinator_name = body.coordinator_name.strip()
+    if body.coordinator_phone is not None:
+        phone = normalize_phone(body.coordinator_phone)
+        p.coordinator_phone_enc = encrypt(phone)
+    audit.log(db, user, "phc_updated", "phc", str(p.id), {})
+    db.commit()
+    return _phc_view(p)
+
+
+@router.post("/outbox/retry")
+def retry_failed_sms(user: User = Depends(require("admin")), db: Session = Depends(get_db)):
+    rows = db.execute(select(SmsMessage).where(SmsMessage.status == "failed")).scalars().all()
+    for m in rows:
+        m.status = "queued"
+        m.attempts = 0
+        m.last_error = None
+    db.commit()
+    sent = services.dispatch_outbox(db)
+    return {"requeued": len(rows), "sent": sent}
 
 
 @router.get("/villages")
