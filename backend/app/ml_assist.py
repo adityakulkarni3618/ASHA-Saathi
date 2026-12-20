@@ -1,6 +1,7 @@
 """Optional second opinion. If a trained model file exists it may only *raise* concern (send a
 case to an officer); it can never lower a rule-based result. Trained on synthetic data by
 ml/train_model.py - a placeholder for a clinically validated model."""
+import json
 import os
 from functools import lru_cache
 
@@ -17,6 +18,18 @@ def _load():
         import joblib
 
         return joblib.load(path)
+    except Exception:
+        return None
+
+
+def model_info() -> dict | None:
+    path = get_settings().risk_model_path
+    meta = os.path.join(os.path.dirname(path), "model_metrics.json")
+    if not os.path.exists(meta):
+        return None
+    try:
+        with open(meta, encoding="utf-8") as f:
+            return json.load(f)
     except Exception:
         return None
 

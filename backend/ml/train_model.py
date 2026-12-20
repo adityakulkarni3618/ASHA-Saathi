@@ -7,12 +7,15 @@ rules. It exists to show the plumbing (explainable gradient-boosted trees that c
 concern); replace the data with real, consented, anonymised outcomes and have it clinically
 validated before relying on it.
 """
+import json
 import os
 import sys
 
 import joblib
 import numpy as np
 from sklearn.ensemble import GradientBoostingClassifier
+from sklearn.metrics import recall_score, roc_auc_score
+from sklearn.model_selection import train_test_split
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from app.ml_assist import features  # noqa: E402
@@ -33,8 +36,28 @@ for _ in range(6000):
     X.append(features(age, weeks, sys_bp, dia_bp, hb, syms))
     y.append(int(label))
 
-model = GradientBoostingClassifier(n_estimators=120, max_depth=3, random_state=0).fit(X, y)
+X_tr, X_te, y_tr, y_te = train_test_split(X, y, test_size=0.2, random_state=42, stratify=y)
+model = GradientBoostingClassifier(n_estimators=120, max_depth=3, random_state=0).fit(X_tr, y_tr)
+probs = model.predict_proba(X_te)[:, 1]
+preds = (probs >= 0.5).astype(int)
+
+feature_names = ["age", "weeks", "bp_sys", "bp_dia", "hb"] + ALL_SYMPTOMS
+top_features = sorted(
+    [{"feature": n, "importance": round(float(imp), 4)} for n, imp in zip(feature_names, model.feature_importances_)],
+    key=lambda x: -x["importance"],
+)[:8]
+
 os.makedirs(os.path.dirname(__file__), exist_ok=True)
 out = os.path.join(os.path.dirname(__file__), "model.joblib")
 joblib.dump(model, out)
-print(f"saved {out}; positive rate {np.mean(y):.2f}")
+metrics = {
+    "synthetic_only": True,
+    "samples": len(y),
+    "positive_rate": round(float(np.mean(y)), 3),
+    "holdout_roc_auc": round(float(roc_auc_score(y_te, probs)), 4),
+    "holdout_recall": round(float(recall_score(y_te, preds)), 4),
+    "top_features": top_features,
+}
+with open(os.path.join(os.path.dirname(__file__), "model_metrics.json"), "w", encoding="utf-8") as f:
+    json.dump(metrics, f, indent=2)
+print(f"saved {out}; auc={metrics['holdout_roc_auc']} recall={metrics['holdout_recall']}")

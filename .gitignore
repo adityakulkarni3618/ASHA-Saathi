@@ -7,6 +7,7 @@ venv/
 *.db-wal
 *.db-shm
 backend/ml/model.joblib
+backend/ml/model_metrics.json
 .pytest_cache/
 node_modules/
 .DS_Store
