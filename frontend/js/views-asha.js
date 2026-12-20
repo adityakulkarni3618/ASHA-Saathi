@@ -2,7 +2,7 @@ import { api } from "./api.js";
 import { getLang, t, tIn, symptomName, SPEECH_LANG } from "./i18n.js";
 import { womenAll, womanGet, queueAll, kvGet } from "./db.js";
 import { state, registerWoman, recordVisit, withdrawWoman, syncNow, retryFailed, dismissItem, prettyCode, refreshFromServer } from "./sync.js";
-import { h, field, riskTile, riskDot, reasonList, toast, confirmDialog, fmtDate, fmtAgo, codeBarcode, clear } from "./ui.js";
+import { h, field, riskTile, riskDot, reasonList, toast, confirmDialog, fmtDate, fmtAgo, codeBarcode, speakBtn, clear } from "./ui.js";
 import { ALL_SYMPTOMS } from "./risk.js";
 import { parseOffline } from "./nlu.js";
 
@@ -31,8 +31,13 @@ export async function home(ctx) {
   const women = (await womenAll()).sort((a, b) => rank(a) - rank(b) || a.display_name.localeCompare(b.display_name));
   const attention = women.filter(needsAttention);
   const due = women.filter((w) => isDue(w) && !needsAttention(w));
+  const totalDue = women.filter(isDue).length;
   return h("section", { class: "page" },
     h("h1", null, t("hello", { name: ctx.user.full_name })),
+    h("div", { class: "mini-stats" },
+      h("div", { class: "mini-stat" }, h("strong", null, women.length), h("span", null, t("stat_total"))),
+      h("div", { class: "mini-stat" }, h("strong", { class: attention.length ? "error" : "" }, attention.length), h("span", null, t("stat_attention"))),
+      h("div", { class: "mini-stat" }, h("strong", null, totalDue), h("span", null, t("stat_due")))),
     h("div", { class: "actions" },
       h("button", { class: "btn btn-primary btn-xl", onclick: () => ctx.go("/visit") }, t("new_visit")),
       h("button", { class: "btn btn-secondary btn-xl", onclick: () => ctx.go("/register") }, t("register_woman"))),
@@ -132,6 +137,7 @@ export async function register(ctx) {
       h("button", { class: "btn btn-quiet", onclick: () => ctx.go("/") }, "‹ " + t("back")),
       h("h1", null, t("consent_title")), h("p", { class: "muted" }, t("consent_hint")),
       h("blockquote", { class: "script", lang: consent.language }, tIn(consent.language, "consent_script")),
+      speakBtn(() => tIn(consent.language, "consent_script"), () => consent.language),
       h("div", { class: "seg", role: "group" }, [["mr", "मराठी"], ["hi", "हिन्दी"], ["en", "English"]].map(([l, name]) =>
         h("button", { class: "seg-btn" + (consent.language === l ? " on" : ""), onclick: () => { consent.language = l; stepConsent(); } }, name))),
       h("fieldset", { class: "fieldset" }, h("legend", null, t("consent_mode")),
@@ -207,6 +213,7 @@ function voiceCard(onApply) {
     heard.append(h("div", { class: "readback" }, h("small", null, t("voice_heard")), h("p", { class: "readback-text" }, r.readback), h("strong", null, t("voice_correct")),
       h("div", { class: "row" },
         h("button", { class: "btn btn-primary", type: "button", onclick: () => { onApply(r.fields); clear(heard); } }, t("voice_yes")),
+        speakBtn(r.readback, getLang),
         h("button", { class: "btn btn-quiet", type: "button", onclick: () => { clear(heard); } }, t("voice_retry")))));
   };
 
@@ -280,6 +287,11 @@ export async function visitForm(ctx, preset) {
   const sel = h("select", { class: "input" }, h("option", { value: "" }, t("choose")), women.map((w) => h("option", { value: w.code, selected: w.code === preset }, `${w.display_name} (${prettyCode(w.code)})`)));
   const num = (name, min, max, step) => h("input", { class: "input num", type: "number", inputmode: step ? "decimal" : "numeric", min, max, step, name, "aria-label": name });
   const weeks = num("weeks", 1, 45), sys = num("sys", 50, 300), dia = num("dia", 30, 200), hb = num("hb", 3, 18, "0.1");
+  const lmp = h("input", { class: "input", type: "date", max: new Date().toISOString().slice(0, 10), "aria-label": t("lmp_date"), oninput: () => {
+    if (!lmp.value) return;
+    const diffW = Math.floor((Date.now() - new Date(lmp.value).getTime()) / (7 * 86400000));
+    if (diffW >= 1 && diffW <= 45) weeks.value = String(diffW);
+  } });
   const chosen = new Set();
   let via = "app", assisted = false;
   const err = h("p", { class: "error", role: "alert" });
@@ -298,8 +310,9 @@ export async function visitForm(ctx, preset) {
 
   root.append(h("button", { class: "btn btn-quiet", onclick: () => ctx.go("/") }, "‹ " + t("back")), h("h1", null, t("visit_title")),
     field(t("choose_woman"), sel), voiceCard(apply),
+    field(t("lmp_date"), lmp, t("lmp_hint")),
     field(t("weeks"), weeks),
-    h("fieldset", { class: "fieldset" }, h("legend", null, t("bp")), h("div", { class: "pair" }, field(t("sys"), sys), h("span", { class: "slash" }, "/"), field(t("dia"), dia))),
+    h("fieldset", { class: "fieldset" }, h("legend", null, t("bp")), h("div", { class: "pair" }, field(t("sys"), sys), h("span", { class: "slash" }, "/"), field(t("dia"), dia)), h("span", { class: "hint" }, t("bp_guide"))),
     field(t("hb"), hb, t("hb_hint")),
     h("fieldset", { class: "fieldset" }, h("legend", null, t("symptoms")), chips),
     h("label", { class: "choice" }, h("input", { type: "checkbox", onchange: (e) => (assisted = e.target.checked) }), t("assisted_visit")),
@@ -327,9 +340,12 @@ export async function result(ctx) {
   const v = w?.visits.find((x) => x.client_uuid === r.id);
   const risk = v?.risk || r.risk; // server's answer replaces the phone's provisional one once synced
   const sent = !item;
+  const key = risk.uncertain && risk.level === "low" ? "uncertain" : risk.level;
+  const spokenSummary = `${t("lvl_" + key)}. ${t("adv_" + risk.advice)}`;
   return h("section", { class: "page" },
     h("h1", null, t("result_title")), h("p", { class: "big-name" }, w ? w.display_name : ""),
     riskTile(risk, { big: true }), h("p", { class: "advice" }, t("adv_" + risk.advice)),
+    speakBtn(spokenSummary, getLang),
     risk.advice === "call_108" ? h("a", { class: "btn btn-danger btn-xl no-print", href: "tel:108" }, t("call_108")) : null,
     h("h2", null, t("why")), reasonList(risk.reasons),
     risk.needs_officer ? h("p", { class: "note" }, t("officer_review_note")) : null,
@@ -347,7 +363,15 @@ export async function syncPage(ctx) {
   return h("section", { class: "page" }, h("h1", null, t("sync_title")),
     h("p", { class: state.online ? "ok" : "muted" }, state.online ? t("online") : t("offline")),
     h("p", { class: "muted" }, state.lastSync ? t("last_sync", { t: fmtAgo(state.lastSync) }) : t("last_sync_never")),
-    h("button", { class: "btn btn-primary", disabled: !state.online, onclick: async () => { await syncNow(); ctx.render(); } }, t("sync_now")),
+    h("div", { class: "row" },
+      h("button", { class: "btn btn-primary", disabled: !state.online, onclick: async () => { await syncNow(); ctx.render(); } }, t("sync_now")),
+      q.length ? h("button", { class: "btn btn-quiet", onclick: () => {
+        const blob = new Blob([JSON.stringify({ exported_at: new Date().toISOString(), queue: q }, null, 2)], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url; a.download = `asha-saathi-queue-${new Date().toISOString().slice(0, 10)}.json`;
+        document.body.append(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+      } }, t("backup_queue")) : null),
     q.length ? h("div", { class: "stack" }, q.map((i) => h("div", { class: "card" + (i.status === "failed" ? " failed" : "") },
       h("strong", null, describe(i)), h("span", { class: "muted small" }, i.status === "failed" ? `${t("sync_failed")}: ${i.error}` : t("queued_state")),
       i.status === "failed" ? h("div", { class: "row" }, h("button", { class: "btn btn-secondary", onclick: async () => { await retryFailed(); ctx.render(); } }, t("sync_retry")),

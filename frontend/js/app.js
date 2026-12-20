@@ -8,7 +8,7 @@ import * as O from "./views-officer.js";
 import { statusPage } from "./views-public.js";
 
 const root = document.getElementById("app");
-const ctx = { user: null, lastResult: null, go: (p) => { location.hash = "#" + p; }, render: () => route() };
+const ctx = { user: null, lastResult: null, installPrompt: null, go: (p) => { location.hash = "#" + p; }, render: () => route() };
 
 const OFFICER_TABS = [["/queue", "Review queue"], ["/referred", "Referred"], ["/reviewed", "Reviewed"], ["/watch", "Watchlist"], ["/audit", "Audit"], ["/stats", "Stats"]];
 const ASHA_TABS = [["/", "nav_home"], ["/women", "nav_women"], ["/sync", "nav_sync"]];
@@ -48,6 +48,10 @@ function header() {
   return h("header", { class: "top no-print" },
     h("a", { href: "#/", class: "brand" }, h("img", { src: "/icons/icon-192.png", alt: "", width: 28, height: 28 }), user && user.role !== "asha" ? "ASHA Saathi · PHC" : t("app_name")),
     user?.role === "asha" || !user ? h("div", { class: "langs", role: "group", "aria-label": "Language" }, LANGS.map(([l, n]) => h("button", { class: "lang" + (getLang() === l ? " on" : ""), onclick: () => { setLang(l); route(); } }, n))) : null,
+    ctx.installPrompt ? h("button", { class: "btn btn-quiet signout", onclick: async () => {
+      const p = ctx.installPrompt; ctx.installPrompt = null;
+      await p.prompt(); await p.userChoice.catch(() => {}); route();
+    } }, t("install_app")) : null,
     user ? h("button", { class: "btn btn-quiet signout", onclick: openPasswordDialog }, t("change_pw")) : null,
     user ? h("button", { class: "btn btn-quiet signout", onclick: signOut }, t("sign_out")) : null,
     user?.role === "asha" ? chip() : null);
@@ -116,7 +120,7 @@ async function route() {
     } else {
       view = ({ "/": () => O.queue(ctx, "pending"), "/queue": () => O.queue(ctx, "pending"), "/referred": () => O.queue(ctx, "approved"), "/reviewed": () => O.queue(ctx, "rejected"),
         "/watch": () => O.watchlist(), "/audit": () => O.auditView(), "/stats": () => O.stats(),
-        "/outbox": () => (ctx.user.role === "admin" ? O.outbox() : O.queue(ctx, "pending")),
+        "/outbox": () => (ctx.user.role === "admin" ? O.outbox(ctx) : O.queue(ctx, "pending")),
         "/admin": () => (ctx.user.role === "admin" ? O.adminView(ctx) : O.queue(ctx, "pending")) })[path];
     }
     if (!view) return ctx.go("/");
@@ -142,6 +146,7 @@ bus.addEventListener("change", () => {
 });
 // fresh data arrived: redraw list-style screens only, never a form someone may be typing into
 bus.addEventListener("data", () => { if (ctx.user && ["", "women", "sync", "woman"].includes((location.hash.slice(1) || "/").split("/")[1] || "")) route(); });
+window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); ctx.installPrompt = e; if (ctx.user?.role === "asha" || !ctx.user) route(); });
 window.addEventListener("hashchange", route);
 
 (async () => {

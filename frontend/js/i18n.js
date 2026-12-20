@@ -46,6 +46,10 @@ const S = {
     outcome_awaiting_arrival: "Awaiting arrival", outcome_arrived: "Arrived at PHC", outcome_treated_phc: "Treated at PHC",
     outcome_referred_fru: "Referred to FRU", outcome_delivered: "Delivered", outcome_lost_to_followup: "Lost to follow-up",
     change_pw: "Password", pw_current: "Current password", pw_new: "New password (8+ chars)", pw_saved: "Password updated",
+    listen: "Listen aloud", stop_listen: "Stop audio", install_app: "Install App",
+    lmp_date: "LMP date (optional, auto-fills weeks)", lmp_hint: "Pick the first day of her last period from her MCP card.",
+    stat_total: "Registered", stat_attention: "Attention", stat_due: "Due / Overdue",
+    backup_queue: "Download offline backup", bp_guide: "Normal < 130/85 · High >= 140/90 · Critical >= 160/110",
   },
   mr: {
     app_name: "आशा साथी", tagline: "प्रत्येक गरोदर महिलेसाठी तपासणीचा साथी",
@@ -93,6 +97,10 @@ const S = {
     outcome_awaiting_arrival: "प्रतीक्षेत", outcome_arrived: "PHC ला पोहोचली", outcome_treated_phc: "PHC मध्ये उपचार",
     outcome_referred_fru: "FRU ला पाठवले", outcome_delivered: "प्रसूती झाली", outcome_lost_to_followup: "संपर्क तुटला",
     change_pw: "पासवर्ड", pw_current: "सध्याचा पासवर्ड", pw_new: "नवीन पासवर्ड (8+ अक्षरे)", pw_saved: "पासवर्ड बदलला",
+    listen: "मोठ्याने ऐका", stop_listen: "थांबवा", install_app: "अ‍ॅप इंस्टॉल करा",
+    lmp_date: "शेवटची पाळी तारीख (ऐच्छिक – आठवडे आपोआप मोजले जातील)", lmp_hint: "MCP कार्डवरून तारीख निवडा.",
+    stat_total: "नोंदणी", stat_attention: "लक्ष द्या", stat_due: "भेट बाकी",
+    backup_queue: "ऑफलाइन बॅकअप डाउनलोड करा", bp_guide: "सामान्य < 130/85 · जास्त >= 140/90 · तातडी >= 160/110",
   },
   hi: {
     app_name: "आशा साथी", tagline: "हर गर्भवती महिला के लिए जाँच का साथी",
@@ -140,6 +148,10 @@ const S = {
     outcome_awaiting_arrival: "प्रतीक्षारत", outcome_arrived: "PHC पहुँची", outcome_treated_phc: "PHC में उपचार",
     outcome_referred_fru: "FRU रेफर", outcome_delivered: "प्रसव हुआ", outcome_lost_to_followup: "संपर्क टूटा",
     change_pw: "पासवर्ड", pw_current: "मौजूदा पासवर्ड", pw_new: "नया पासवर्ड (8+ अक्षर)", pw_saved: "पासवर्ड बदला गया",
+    listen: "सुनें", stop_listen: "रोकें", install_app: "ऐप इंस्टॉल करें",
+    lmp_date: "आख़िरी माहवारी तारीख़ (वैकल्पिक – सप्ताह अपने आप भरेंगे)", lmp_hint: "MCP कार्ड से तारीख़ चुनें।",
+    stat_total: "पंजीकृत", stat_attention: "ध्यान दें", stat_due: "बकाया",
+    backup_queue: "ऑफ़लाइन बैकअप डाउनलोड करें", bp_guide: "सामान्य < 130/85 · ज़्यादा >= 140/90 · गंभीर >= 160/110",
   },
 };
 

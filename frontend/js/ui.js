@@ -1,6 +1,6 @@
 // Small DOM helpers. All text goes through text nodes, never innerHTML, so nothing a user or the
 // server sends can inject markup.
-import { t, reasonText, getLang } from "./i18n.js";
+import { t, reasonText, getLang, SPEECH_LANG } from "./i18n.js";
 
 export function h(tag, attrs, ...kids) {
   const el = document.createElement(tag);
@@ -106,4 +106,31 @@ export const fmtAgo = (iso) => {
   const m = Math.round((Date.now() - new Date(iso)) / 60000);
   return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : fmtDate(iso);
 };
+export function speak(text, lang = getLang()) {
+  if (typeof window === "undefined" || !("speechSynthesis" in window) || !text) return false;
+  try {
+    window.speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = SPEECH_LANG[lang] || "en-IN";
+    u.rate = 0.92;
+    window.speechSynthesis.speak(u);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function speakBtn(textOrFn, langOrFn = getLang) {
+  if (typeof window === "undefined" || !("speechSynthesis" in window)) return null;
+  return h("button", {
+    type: "button",
+    class: "btn btn-quiet btn-speak no-print",
+    onclick: () => {
+      const txt = typeof textOrFn === "function" ? textOrFn() : textOrFn;
+      const lng = typeof langOrFn === "function" ? langOrFn() : langOrFn;
+      speak(txt, lng);
+    },
+  }, "🔊 " + t("listen"));
+}
+
 export const clear = (el) => { while (el.firstChild) el.removeChild(el.firstChild); return el; };

@@ -66,6 +66,13 @@ textarea.input { resize: vertical; }
 .chip-toggle[aria-pressed="true"] { background: var(--high-bg); border-color: var(--high); color: var(--high); }
 .chip { display: inline-block; font-size: .8rem; font-weight: 700; padding: .1rem .6rem; border-radius: 999px; background: #e6ece9; color: var(--ink-2); white-space: nowrap; }
 .chip-due { background: var(--watch-bg); color: var(--watch); }
+.mini-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; margin: .4rem 0 .8rem; }
+.mini-stat { background: var(--paper); border: 1.5px solid var(--line); border-radius: 12px; padding: .55rem .4rem; text-align: center; display: grid; }
+.mini-stat strong { font-size: 1.35rem; line-height: 1.1; }
+.mini-stat span { font-size: .78rem; color: var(--ink-2); }
+.btn-speak { border-color: var(--line); background: var(--paper); min-height: 44px; font-size: .95rem; }
+.spark-wrap { background: #f8fbf9; border: 1px solid var(--line); border-radius: 12px; padding: .5rem .7rem; margin: .5rem 0; }
+.spark { width: 100%; height: 66px; display: block; }
 
 @media print {
   .no-print { display: none !important; }
