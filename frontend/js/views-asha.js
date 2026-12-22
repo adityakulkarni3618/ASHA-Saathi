@@ -29,11 +29,17 @@ function womanCard(w, ctx) {
 // ------------------------------------------------------------------------------------------ home
 export async function home(ctx) {
   const women = (await womenAll()).sort((a, b) => rank(a) - rank(b) || a.display_name.localeCompare(b.display_name));
+  const toEscort = women.filter((w) => {
+    const ref = w.visits?.[0]?.referral;
+    return ref && ref.status === "approved" && (!ref.outcome || ref.outcome === "awaiting_arrival");
+  });
   const attention = women.filter(needsAttention);
   const due = women.filter((w) => isDue(w) && !needsAttention(w));
   const totalDue = women.filter(isDue).length;
   return h("section", { class: "page" },
-    h("h1", null, t("hello", { name: ctx.user.full_name })),
+    h("div", { class: "row", style: "justify-content:space-between;align-items:center" },
+      h("h1", null, t("hello", { name: ctx.user.full_name })),
+      state.online ? h("button", { class: "btn btn-quiet", onclick: async () => { await refreshFromServer(); ctx.render(); } }, t("refresh_status")) : null),
     h("div", { class: "mini-stats" },
       h("div", { class: "mini-stat" }, h("strong", null, women.length), h("span", null, t("stat_total"))),
       h("div", { class: "mini-stat" }, h("strong", { class: attention.length ? "error" : "" }, attention.length), h("span", null, t("stat_attention"))),
@@ -41,6 +47,7 @@ export async function home(ctx) {
     h("div", { class: "actions" },
       h("button", { class: "btn btn-primary btn-xl", onclick: () => ctx.go("/visit") }, t("new_visit")),
       h("button", { class: "btn btn-secondary btn-xl", onclick: () => ctx.go("/register") }, t("register_woman"))),
+    toEscort.length ? [h("h2", null, t("help_escort")), h("div", { class: "stack" }, toEscort.map((w) => womanCard(w, ctx)))] : null,
     h("h2", null, t("needs_attention")),
     attention.length ? h("div", { class: "stack" }, attention.map((w) => womanCard(w, ctx))) : h("p", { class: "empty" }, t("none_attention")),
     due.length ? [h("h2", null, t("due_revisits")), h("div", { class: "stack" }, due.map((w) => womanCard(w, ctx)))] : null,
@@ -290,6 +297,14 @@ export async function visitForm(ctx, preset) {
   const root = h("section", { class: "page" });
   if (!women.length) return h("section", { class: "page" }, h("p", { class: "empty" }, t("no_women")), h("button", { class: "btn btn-primary", onclick: () => ctx.go("/register") }, t("register_woman")));
   const sel = h("select", { class: "input" }, h("option", { value: "" }, t("choose")), women.map((w) => h("option", { value: w.code, selected: w.code === preset }, `${w.display_name} (${prettyCode(w.code)})`)));
+  const prevNote = h("p", { class: "muted small" });
+  const updatePrev = () => {
+    const w = women.find((x) => x.code === sel.value);
+    const last = w?.visits?.[0];
+    prevNote.textContent = last ? `${t("last_recorded", { t: fmtAgo(last.visit_date) })}${last.bp_sys ? ` · BP ${last.bp_sys}/${last.bp_dia}` : ""}${last.hb ? ` · Hb ${last.hb}` : ""}` : "";
+  };
+  sel.addEventListener("change", updatePrev);
+  updatePrev();
   const num = (name, min, max, step) => h("input", { class: "input num", type: "number", inputmode: step ? "decimal" : "numeric", min, max, step, name, "aria-label": name });
   const weeks = num("weeks", 1, 45), sys = num("sys", 50, 300), dia = num("dia", 30, 200), hb = num("hb", 3, 18, "0.1");
   const lmp = h("input", { class: "input", type: "date", max: new Date().toISOString().slice(0, 10), "aria-label": t("lmp_date"), oninput: () => {
@@ -314,7 +329,7 @@ export async function visitForm(ctx, preset) {
   const inRange = (v, lo, hi) => v === null || (v >= lo && v <= hi);
 
   root.append(h("button", { class: "btn btn-quiet", onclick: () => ctx.go("/") }, "‹ " + t("back")), h("h1", null, t("visit_title")),
-    field(t("choose_woman"), sel), voiceCard(apply),
+    field(t("choose_woman"), sel), prevNote, voiceCard(apply),
     field(t("lmp_date"), lmp, t("lmp_hint")),
     field(t("weeks"), weeks),
     h("fieldset", { class: "fieldset" }, h("legend", null, t("bp")), h("div", { class: "pair" }, field(t("sys"), sys), h("span", { class: "slash" }, "/"), field(t("dia"), dia)), h("span", { class: "hint" }, t("bp_guide"))),

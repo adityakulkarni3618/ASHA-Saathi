@@ -158,7 +158,8 @@ function caseDetail(c, refresh) {
           h("div", { class: "row" }, h("button", { class: "btn btn-primary", onclick: () => decide("approve") }, "Approve referral"), h("button", { class: "btn btn-secondary", onclick: () => decide("reject") }, "Do not refer")),
           h("p", { class: "muted small" }, "Nothing is sent to the facility until you approve."))
       : h("section", null, h("h3", null, c.status === "approved" ? "Referral approved" : "Reviewed, not referred"), h("p", null, c.decision_note || "–"),
-          h("p", { class: "muted small" }, `${fmtDateTime(c.decided_at)}${c.external_ref ? " · ref " + c.external_ref : ""}`)),
+          h("p", { class: "muted small" }, `${fmtDateTime(c.decided_at)}${c.external_ref ? " · ref " + c.external_ref : ""}`),
+          c.status === "approved" ? h("button", { class: "btn btn-quiet no-print", onclick: () => window.print() }, "Print referral slip") : null),
     outcomeBox);
 }
 
@@ -236,15 +237,40 @@ export async function watchlist() {
 }
 
 export async function auditView() {
-  const [rows, ver] = await Promise.all([api("/api/audit?limit=150"), api("/api/audit/verify")]);
+  const actSel = h("select", { class: "input" }, [
+    ["", "All actions"], ["visit_recorded", "visit_recorded"], ["referral_opened", "referral_opened"],
+    ["referral_approved", "referral_approved"], ["referral_rejected", "referral_rejected"],
+    ["referral_escalated", "referral_escalated"], ["referral_outcome", "referral_outcome"],
+    ["consent_withdrawn", "consent_withdrawn"], ["login_failed", "login_failed"],
+  ].map(([k, lbl]) => h("option", { value: k }, lbl)));
+  const roleSel = h("select", { class: "input" }, [
+    ["", "All roles"], ["asha", "asha"], ["officer", "officer"], ["admin", "admin"], ["system", "system"],
+  ].map(([k, lbl]) => h("option", { value: k }, lbl)));
+  const tbody = h("tbody");
+  const verLine = h("p", { class: "muted" });
+
+  const load = async () => {
+    const qs = new URLSearchParams({ limit: "150" });
+    if (actSel.value) qs.set("action", actSel.value);
+    if (roleSel.value) qs.set("actor_role", roleSel.value);
+    const [rows, ver] = await Promise.all([api("/api/audit?" + qs.toString()), api("/api/audit/verify")]);
+    verLine.className = ver.ok ? "ok" : "error";
+    verLine.textContent = ver.ok ? `Chain verified: ${ver.checked} entries, none altered.` : `Chain BROKEN at entry ${ver.broken_at}. Investigate immediately.`;
+    clear(tbody);
+    rows.forEach((r) => tbody.append(h("tr", null, h("td", null, r.id), h("td", null, fmtDateTime(r.ts)), h("td", null, r.actor_role), h("td", null, r.action.replace(/_/g, " ")), h("td", { class: "mono" }, r.ref || "–"), h("td", { class: "mono small" }, JSON.stringify(r.details)))));
+  };
+  actSel.addEventListener("change", load);
+  roleSel.addEventListener("change", load);
+  await load();
+
   return h("section", { class: "page wide" },
     h("div", { class: "row", style: "justify-content:space-between;align-items:center" },
       h("h1", null, "Audit trail"),
       h("button", { class: "btn btn-secondary", onclick: () => downloadCsv("/api/admin/export/audit.csv", "asha-saathi-audit.csv") }, "Export Audit CSV")),
-    h("p", { class: ver.ok ? "ok" : "error" }, ver.ok ? `Chain verified: ${ver.checked} entries, none altered.` : `Chain BROKEN at entry ${ver.broken_at}. Investigate immediately.`),
+    verLine,
     h("p", { class: "muted small" }, "Entries hold no names, phone numbers or readings. People appear as pseudonymous references."),
-    h("table", { class: "table" }, h("thead", null, h("tr", null, ["#", "Time", "Who", "Action", "Subject", "Details"].map((x) => h("th", null, x)))),
-      h("tbody", null, rows.map((r) => h("tr", null, h("td", null, r.id), h("td", null, fmtDateTime(r.ts)), h("td", null, r.actor_role), h("td", null, r.action.replace(/_/g, " ")), h("td", { class: "mono" }, r.ref || "–"), h("td", { class: "mono small" }, JSON.stringify(r.details)))))));
+    h("div", { class: "row" }, actSel, roleSel),
+    h("table", { class: "table" }, h("thead", null, h("tr", null, ["#", "Time", "Who", "Action", "Subject", "Details"].map((x) => h("th", null, x)))), tbody));
 }
 
 export async function stats() {
@@ -350,8 +376,26 @@ export async function adminView(ctx) {
         } catch (e) { toast(e.message, "err"); }
       } }, "Add PHC")),
     h("table", { class: "table" },
-      h("thead", null, h("tr", null, ["ID", "PHC", "Block", "District", "Coordinator", "Alert Phone"].map((x) => h("th", null, x)))),
-      h("tbody", null, phcs.map((p) => h("tr", null, h("td", null, p.id), h("td", null, p.name), h("td", null, p.block || "–"), h("td", null, p.district || "–"), h("td", null, p.coordinator_name || "–"), h("td", null, p.has_coordinator_phone ? "Configured" : "None"))))),
+      h("thead", null, h("tr", null, ["ID", "PHC", "Block", "District", "Coordinator", "Alert Phone", "Action"].map((x) => h("th", null, x)))),
+      h("tbody", null, phcs.map((p) => h("tr", null, h("td", null, p.id), h("td", null, p.name), h("td", null, p.block || "–"), h("td", null, p.district || "–"), h("td", null, p.coordinator_name || "–"), h("td", null, p.has_coordinator_phone ? "Configured" : "None"),
+        h("td", null, h("button", { class: "btn btn-quiet", onclick: () => {
+          const cName = h("input", { class: "input", value: p.coordinator_name || "" });
+          const cPhone = h("input", { class: "input", placeholder: "New 10-digit mobile (optional)" });
+          const dlg = h("dialog", { class: "dialog" },
+            h("h2", null, `Edit ${p.name}`),
+            h("label", { class: "field" }, h("span", { class: "field-label" }, "Coordinator name"), cName),
+            h("label", { class: "field" }, h("span", { class: "field-label" }, "Alert phone"), cPhone),
+            h("div", { class: "row" },
+              h("button", { class: "btn btn-quiet", onclick: () => dlg.close() }, "Cancel"),
+              h("button", { class: "btn btn-primary", onclick: async () => {
+                const body = { coordinator_name: cName.value };
+                if (cPhone.value.trim()) body.coordinator_phone = cPhone.value.trim();
+                try { await api(`/api/admin/phcs/${p.id}`, { method: "PATCH", body }); dlg.close(); toast("PHC updated", "ok"); ctx.render(); }
+                catch (e) { toast(e.message, "err"); }
+              } }, "Save")));
+          dlg.addEventListener("close", () => dlg.remove());
+          document.body.append(dlg); dlg.showModal();
+        } }, "Edit")))))),
   );
   return root;
 }
