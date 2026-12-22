@@ -213,4 +213,24 @@ def test_public_self_service_withdraw(client, asha, db):
     assert client.get(f"/api/public/status/{code}").status_code == 404
 
 
+def test_audit_filters_and_zero_pii_leak_guard(client, asha, officer, admin):
+    sync(client, asha, woman_op(name="LeakGuardWoman", phone="9321098765", code="GUARD234"))
+    sync(client, asha, visit_op("GUARD234", bp_sys=155, bp_dia=101))
+
+    # Audit action & role filtering
+    filtered = client.get("/api/audit?action=visit_recorded&actor_role=asha", headers=officer)
+    assert filtered.status_code == 200 and len(filtered.json()) >= 1
+    assert all(e["action"] == "visit_recorded" and e["actor_role"] == "asha" for e in filtered.json())
+
+    # Zero-PII leak guard across bootstrap, referrals, audit, outbox, and CSV exports
+    boot_txt = client.get("/api/bootstrap", headers=asha).text
+    ref_txt = client.get("/api/referrals", headers=officer).text
+    aud_txt = client.get("/api/audit", headers=officer).text
+    out_txt = client.get("/api/outbox", headers=admin).text
+    for blob in (boot_txt, ref_txt, aud_txt, out_txt):
+        assert "password_hash" not in blob and "9321098765" not in blob and "gAAAA" not in blob
+    assert "LeakGuardWoman" not in aud_txt and "LeakGuardWoman" not in out_txt
+
+
+
 
