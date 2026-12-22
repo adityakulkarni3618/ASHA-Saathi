@@ -78,26 +78,38 @@ export async function withdrawWoman(code) {
 // ---- replay ------------------------------------------------------------------------------------
 export function syncSoon(ms = 300) { clearTimeout(timer); timer = setTimeout(syncNow, ms); }
 
-export async function syncNow() {
-  if (state.syncing || !navigator.onLine || !getSession()) return;
-  const items = (await queueAll()).filter((i) => i.status === "pending");
-  if (!items.length) { await refreshFromServer(); return; }
+let syncingRun = null;
+export function syncNow() {
+  if (!navigator.onLine || !getSession()) return Promise.resolve();
+  return (syncingRun ||= doSyncLoop().finally(() => { syncingRun = null; }));
+}
+
+async function doSyncLoop() {
   state.syncing = true; emit();
   try {
-    const res = await api("/api/sync", { method: "POST", body: { ops: items.slice(0, 200).map((i) => i.op) } });
-    for (const r of res.results) {
-      const item = items.find((i) => i.id === r.client_uuid);
-      if (!item) continue;
-      if (r.status === "ok" || r.status === "duplicate") {
-        await queueDel(item.id);
-        if (item.op.op === "create_woman" && r.data?.code_changed) await renameCode(item.op.code, r.data.code);
-      } else {
-        item.status = "failed"; item.error = r.detail || r.error; item.errorCode = r.error; item.tries++;
-        await queuePut(item);
+    while (navigator.onLine && getSession()) {
+      const items = (await queueAll()).filter((i) => i.status === "pending");
+      if (!items.length) { await refreshFromServer(); break; }
+      const batch = items.slice(0, 200);
+      const res = await api("/api/sync", { method: "POST", body: { ops: batch.map((i) => i.op) } });
+      for (const r of res.results) {
+        const item = batch.find((i) => i.id === r.client_uuid);
+        if (!item) continue;
+        if (r.status === "ok" || r.status === "duplicate") {
+          await queueDel(item.id);
+          if (item.op.op === "create_woman" && r.data?.code_changed) await renameCode(item.op.code, r.data.code);
+        } else {
+          item.status = "failed"; item.error = r.detail || r.error; item.errorCode = r.error; item.tries++;
+          await queuePut(item);
+        }
+      }
+      await kvSet("lastSync", new Date().toISOString());
+      const remaining = (await queueAll()).filter((i) => i.status === "pending");
+      if (!remaining.length || batch.length === remaining.length && res.results.every((r) => r.status === "error")) {
+        await refreshFromServer();
+        break;
       }
     }
-    await kvSet("lastSync", new Date().toISOString());
-    await refreshFromServer();
   } catch (e) {
     if (!(e instanceof ApiError) || !e.network) console.warn("sync failed", e);
     schedule();
