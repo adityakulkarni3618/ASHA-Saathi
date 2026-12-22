@@ -53,6 +53,7 @@ const S = {
     edd_est: "Est. due date: {d}", referral_pass: "Referral pass: {ref}",
     pub_withdraw_title: "Want to erase your data?", pub_withdraw_hint: "Enter your code and registered 10-digit mobile number to permanently erase your records.",
     pub_withdraw_btn: "Erase my data", pub_withdraw_fail: "Code not found or mobile number did not match.",
+    refresh_status: "Refresh status", help_escort: "Help go to PHC", last_recorded: "Previous visit: {t}",
   },
   mr: {
     app_name: "आशा साथी", tagline: "प्रत्येक गरोदर महिलेसाठी तपासणीचा साथी",
@@ -107,6 +108,7 @@ const S = {
     edd_est: "अंदाजे प्रसूती तारीख: {d}", referral_pass: "रेफरल पास: {ref}",
     pub_withdraw_title: "तुमची माहिती पुसायची आहे का?", pub_withdraw_hint: "तुमचा कोड आणि नोंदवलेला 10-अंकी मोबाइल नंबर टाकून माहिती कायमची पुसा.",
     pub_withdraw_btn: "माझी माहिती पुसा", pub_withdraw_fail: "कोड सापडला नाही किंवा मोबाइल नंबर जुळला नाही.",
+    refresh_status: "स्थिती ताजी करा", help_escort: "PHC ला पाठवा", last_recorded: "मागील भेट: {t}",
   },
   hi: {
     app_name: "आशा साथी", tagline: "हर गर्भवती महिला के लिए जाँच का साथी",
@@ -161,6 +163,7 @@ const S = {
     edd_est: "अनुमानित प्रसव तिथि: {d}", referral_pass: "रेफरल पास: {ref}",
     pub_withdraw_title: "अपनी जानकारी मिटानी है?", pub_withdraw_hint: "अपना कोड और दर्ज 10-अंकों का मोबाइल नंबर डालकर रिकॉर्ड हमेशा के लिए मिटाएँ।",
     pub_withdraw_btn: "मेरी जानकारी मिटाएँ", pub_withdraw_fail: "कोड नहीं मिला या मोबाइल नंबर मेल नहीं खाया।",
+    refresh_status: "स्थिति ताज़ा करें", help_escort: "PHC भेजें", last_recorded: "पिछली विज़िट: {t}",
   },
 };
 

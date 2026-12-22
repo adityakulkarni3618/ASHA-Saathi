@@ -102,8 +102,19 @@ def stats(user: User = Depends(require("officer", "admin")), db: Session = Depen
 
 
 @router.get("/audit")
-def audit_list(limit: int = 100, user: User = Depends(require("officer", "admin")), db: Session = Depends(get_db)):
-    rows = db.execute(select(AuditLog).order_by(AuditLog.id.desc()).limit(min(limit, 500))).scalars().all()
+def audit_list(
+    limit: int = 100,
+    action: str | None = None,
+    actor_role: str | None = None,
+    user: User = Depends(require("officer", "admin")),
+    db: Session = Depends(get_db),
+):
+    q = select(AuditLog)
+    if action:
+        q = q.where(AuditLog.action == action.strip())
+    if actor_role:
+        q = q.where(AuditLog.actor_role == actor_role.strip())
+    rows = db.execute(q.order_by(AuditLog.id.desc()).limit(min(limit, 500))).scalars().all()
     return [{"id": e.id, "ts": iso(e.ts), "actor_role": e.actor_role, "actor_id": e.actor_id, "action": e.action,
              "entity": e.entity, "ref": e.entity_ref, "details": e.details, "hash": e.hash[:12]} for e in rows]
 

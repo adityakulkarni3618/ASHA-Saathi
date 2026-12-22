@@ -148,7 +148,7 @@ bus.addEventListener("change", () => {
   if (sync) sync.textContent = t("nav_sync") + (state.pending + state.failed ? ` (${state.pending + state.failed})` : "");
 });
 // fresh data arrived: redraw list-style screens only, never a form someone may be typing into
-bus.addEventListener("data", () => { if (ctx.user && ["", "women", "sync", "woman"].includes((location.hash.slice(1) || "/").split("/")[1] || "")) route(); });
+bus.addEventListener("data", () => { if (ctx.user && ["", "women", "sync", "woman", "result"].includes((location.hash.slice(1) || "/").split("/")[1] || "")) route(); });
 window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); ctx.installPrompt = e; if (ctx.user?.role === "asha" || !ctx.user) route(); });
 window.addEventListener("hashchange", route);
 
