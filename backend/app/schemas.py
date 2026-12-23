@@ -41,6 +41,8 @@ class VisitOp(BaseModel):
     woman_code: str = Field(max_length=16)
     visit_date: str | None = None
     captured_at: str | None = None
+    visit_type: Literal["anc", "pnc"] = "anc"
+    postpartum_days: int | None = None
     weeks: int | None = None
     bp_sys: int | None = None
     bp_dia: int | None = None
@@ -143,3 +145,8 @@ class IvrInboundIn(BaseModel):
 class PublicWithdrawIn(BaseModel):
     code: str = Field(min_length=4, max_length=16)
     phone: str = Field(min_length=10, max_length=20)
+
+
+class AmbulanceTapIn(BaseModel):
+    woman_code: str = Field(min_length=4, max_length=16)
+    visit_uuid: str | None = Field(default=None, max_length=64)

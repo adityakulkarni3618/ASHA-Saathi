@@ -1,12 +1,12 @@
-import { api } from "./api.js";
+import { api, getSession } from "./api.js";
 import { getLang, t, tIn, symptomName, SPEECH_LANG } from "./i18n.js";
 import { womenAll, womanGet, queueAll, kvGet } from "./db.js";
 import { state, registerWoman, recordVisit, withdrawWoman, syncNow, retryFailed, dismissItem, prettyCode, refreshFromServer } from "./sync.js";
-import { h, field, riskTile, riskDot, reasonList, toast, confirmDialog, fmtDate, fmtAgo, codeBarcode, speakBtn, clear } from "./ui.js";
+import { h, field, riskTile, riskDot, reasonList, toast, confirmDialog, fmtDate, fmtAgo, codeBarcode, speakBtn, scanQrDialog, canScanQr, clear } from "./ui.js";
 import { ALL_SYMPTOMS } from "./risk.js";
 import { parseOffline } from "./nlu.js";
 
-const CRITICAL_FIRST = ["convulsions", "unconscious", "vaginal_bleeding", "severe_headache", "blurred_vision", "severe_abdominal_pain", "reduced_fetal_movement", "leaking_fluid", "breathlessness", "labour_pain", "swelling", "fever", "severe_vomiting"];
+const CRITICAL_FIRST = ["convulsions", "unconscious", "vaginal_bleeding", "heavy_postpartum_bleeding", "newborn_danger", "severe_headache", "blurred_vision", "severe_abdominal_pain", "reduced_fetal_movement", "leaking_fluid", "breathlessness", "high_fever_chills", "foul_discharge", "labour_pain", "swelling", "fever", "severe_vomiting"];
 const rank = (w) => (w.last_level === "high" ? 0 : w.last_uncertain ? 1 : w.last_level === "watch" ? 2 : 3);
 const statusLabel = (w) => (w.local && w.status === "Registered" ? t("st_local") : t("st_" + w.status));
 const needsAttention = (w) => w.last_level === "high" || w.last_level === "watch" || w.last_uncertain;
@@ -33,6 +33,10 @@ export async function home(ctx) {
     const ref = w.visits?.[0]?.referral;
     return ref && ref.status === "approved" && (!ref.outcome || ref.outcome === "awaiting_arrival");
   });
+  const phcUpdates = women
+    .filter((w) => w.visits?.[0]?.referral?.decided_at)
+    .sort((a, b) => new Date(b.visits[0].referral.decided_at) - new Date(a.visits[0].referral.decided_at))
+    .slice(0, 4);
   const attention = women.filter(needsAttention);
   const due = women.filter((w) => isDue(w) && !needsAttention(w));
   const totalDue = women.filter(isDue).length;
@@ -48,6 +52,12 @@ export async function home(ctx) {
       h("button", { class: "btn btn-primary btn-xl", onclick: () => ctx.go("/visit") }, t("new_visit")),
       h("button", { class: "btn btn-secondary btn-xl", onclick: () => ctx.go("/register") }, t("register_woman"))),
     toEscort.length ? [h("h2", null, t("help_escort")), h("div", { class: "stack" }, toEscort.map((w) => womanCard(w, ctx)))] : null,
+    phcUpdates.length ? [h("h2", null, t("phc_updates")), h("div", { class: "stack" }, phcUpdates.map((w) => {
+      const ref = w.visits[0].referral;
+      return h("button", { class: "card woman-card", onclick: () => ctx.go("/woman/" + w.code) },
+        h("span", { class: "woman-main" }, h("strong", null, w.display_name), h("span", { class: "muted small" }, ref.decision_note || fmtAgo(ref.decided_at))),
+        h("span", { class: "chip" }, t(ref.status)));
+    }))] : null,
     h("h2", null, t("needs_attention")),
     attention.length ? h("div", { class: "stack" }, attention.map((w) => womanCard(w, ctx))) : h("p", { class: "empty" }, t("none_attention")),
     due.length ? [h("h2", null, t("due_revisits")), h("div", { class: "stack" }, due.map((w) => womanCard(w, ctx)))] : null,
@@ -82,7 +92,9 @@ export async function womenList(ctx) {
   }));
   draw();
   return h("section", { class: "page" }, h("h1", null, t("nav_women")),
-    h("input", { type: "search", class: "input", placeholder: t("search"), "aria-label": t("search"), oninput: (e) => { query = e.target.value; draw(); } }),
+    h("div", { class: "row" },
+      h("input", { type: "search", class: "input", style: "flex:1", placeholder: t("search"), "aria-label": t("search"), oninput: (e) => { query = e.target.value; draw(); } }),
+      canScanQr() ? h("button", { class: "btn btn-secondary", onclick: () => scanQrDialog((code) => ctx.go("/woman/" + code)) }, t("scan_card")) : null),
     seg, list,
     h("button", { class: "btn btn-secondary", onclick: () => ctx.go("/register") }, t("register_woman")));
 }
@@ -129,7 +141,7 @@ export async function womanDetail(ctx, code) {
     w.visits.length ? h("h2", null, t("history")) : null,
     h("div", { class: "stack" }, w.visits.map((v) => h("div", { class: "card visit-row" },
       riskDot(v.risk.level, v.risk.uncertain),
-      h("span", null, fmtDate(v.visit_date) + (v.weeks ? ` · ${t("weeks_short", { n: v.weeks })}` : "")),
+      h("span", null, fmtDate(v.visit_date) + (v.visit_type === "pnc" ? ` · ${t("pnc_days_short", { n: v.postpartum_days ?? "?" })}` : v.weeks ? ` · ${t("weeks_short", { n: v.weeks })}` : "")),
       h("span", { class: "muted" }, [v.bp_sys ? `BP ${v.bp_sys}/${v.bp_dia}` : null, v.hb ? `Hb ${v.hb}` : null, v.symptoms?.length ? v.symptoms.map((s) => symptomName(s)).join(", ") : null].filter(Boolean).join(" · ")),
       h("span", { class: "chip" }, (v.entered_via ? v.entered_via + " · " : "") + (v.state === "queued" ? t("queued_state") : t("sent_state")))))),
     h("button", { class: "btn btn-danger-quiet no-print", onclick: async () => {
@@ -306,12 +318,25 @@ export async function visitForm(ctx, preset) {
   sel.addEventListener("change", updatePrev);
   updatePrev();
   const num = (name, min, max, step) => h("input", { class: "input num", type: "number", inputmode: step ? "decimal" : "numeric", min, max, step, name, "aria-label": name });
-  const weeks = num("weeks", 1, 45), sys = num("sys", 50, 300), dia = num("dia", 30, 200), hb = num("hb", 3, 18, "0.1");
+  const weeks = num("weeks", 1, 45), pncDays = num("postpartum_days", 0, 42), sys = num("sys", 50, 300), dia = num("dia", 30, 200), hb = num("hb", 3, 18, "0.1");
   const lmp = h("input", { class: "input", type: "date", max: new Date().toISOString().slice(0, 10), "aria-label": t("lmp_date"), oninput: () => {
     if (!lmp.value) return;
     const diffW = Math.floor((Date.now() - new Date(lmp.value).getTime()) / (7 * 86400000));
     if (diffW >= 1 && diffW <= 45) weeks.value = String(diffW);
   } });
+  const ancWrap = h("div", null, field(t("lmp_date"), lmp, t("lmp_hint")), field(t("weeks"), weeks));
+  const pncWrap = h("div", { hidden: true }, field(t("pnc_days"), pncDays));
+  let visitType = "anc";
+  const typeSeg = h("div", { class: "seg", role: "group" }, [["anc", "vt_anc"], ["pnc", "vt_pnc"]].map(([k, lbl]) => {
+    const b = h("button", { type: "button", class: "seg-btn" + (visitType === k ? " on" : ""), onclick: () => {
+      visitType = k;
+      typeSeg.querySelectorAll(".seg-btn").forEach((x) => x.classList.remove("on"));
+      b.classList.add("on");
+      ancWrap.hidden = k !== "anc";
+      pncWrap.hidden = k !== "pnc";
+    } }, t(lbl));
+    return b;
+  }));
   const chosen = new Set();
   let via = "app", assisted = false;
   const err = h("p", { class: "error", role: "alert" });
@@ -329,9 +354,8 @@ export async function visitForm(ctx, preset) {
   const inRange = (v, lo, hi) => v === null || (v >= lo && v <= hi);
 
   root.append(h("button", { class: "btn btn-quiet", onclick: () => ctx.go("/") }, "‹ " + t("back")), h("h1", null, t("visit_title")),
-    field(t("choose_woman"), sel), prevNote, voiceCard(apply),
-    field(t("lmp_date"), lmp, t("lmp_hint")),
-    field(t("weeks"), weeks),
+    field(t("choose_woman"), sel), prevNote, field(t("visit_type"), typeSeg), voiceCard(apply),
+    ancWrap, pncWrap,
     h("fieldset", { class: "fieldset" }, h("legend", null, t("bp")), h("div", { class: "pair" }, field(t("sys"), sys), h("span", { class: "slash" }, "/"), field(t("dia"), dia)), h("span", { class: "hint" }, t("bp_guide"))),
     field(t("hb"), hb, t("hb_hint")),
     h("fieldset", { class: "fieldset" }, h("legend", null, t("symptoms")), chips),
@@ -340,9 +364,14 @@ export async function visitForm(ctx, preset) {
     h("button", { class: "btn btn-primary btn-xl", onclick: async (e) => {
       err.textContent = "";
       if (!sel.value) { err.textContent = t("v_woman"); return; }
-      const v = { weeks: val(weeks), bp_sys: val(sys), bp_dia: val(dia), hb: val(hb) };
+      const v = {
+        visit_type: visitType,
+        weeks: visitType === "anc" ? val(weeks) : null,
+        postpartum_days: visitType === "pnc" ? val(pncDays) : null,
+        bp_sys: val(sys), bp_dia: val(dia), hb: val(hb),
+      };
       if ((v.bp_sys === null) !== (v.bp_dia === null)) { err.textContent = t("v_bp"); return; }
-      if (!inRange(v.weeks, 1, 45) || !inRange(v.bp_sys, 50, 300) || !inRange(v.bp_dia, 30, 200) || !inRange(v.hb, 3, 18) || (v.bp_sys !== null && v.bp_dia >= v.bp_sys)) { err.textContent = t("v_range"); return; }
+      if (!inRange(v.weeks, 1, 45) || !inRange(v.postpartum_days, 0, 42) || !inRange(v.bp_sys, 50, 300) || !inRange(v.bp_dia, 30, 200) || !inRange(v.hb, 3, 18) || (v.bp_sys !== null && v.bp_dia >= v.bp_sys)) { err.textContent = t("v_range"); return; }
       e.currentTarget.disabled = true;
       const { op, risk } = await recordVisit(sel.value, { ...v, symptoms: [...chosen], entered_via: via, readback_confirmed: true, assisted });
       ctx.lastResult = { code: sel.value, id: op.client_uuid, risk };
@@ -366,7 +395,12 @@ export async function result(ctx) {
     h("h1", null, t("result_title")), h("p", { class: "big-name" }, w ? w.display_name : ""),
     riskTile(risk, { big: true }), h("p", { class: "advice" }, t("adv_" + risk.advice)),
     speakBtn(spokenSummary, getLang),
-    risk.advice === "call_108" ? h("a", { class: "btn btn-danger btn-xl no-print", href: "tel:108" }, t("call_108")) : null,
+    risk.advice === "call_108" ? h("a", { class: "btn btn-danger btn-xl no-print", href: "tel:108", onclick: () => {
+      const s = getSession();
+      if (navigator.onLine && s?.token) {
+        fetch("/api/events/108", { method: "POST", keepalive: true, headers: { "Content-Type": "application/json", Authorization: "Bearer " + s.token }, body: JSON.stringify({ woman_code: r.code, visit_uuid: r.id }) }).catch(() => {});
+      }
+    } }, t("call_108")) : null,
     h("h2", null, t("why")), reasonList(risk.reasons),
     risk.needs_officer ? h("p", { class: "note" }, t("officer_review_note")) : null,
     h("p", { class: "note" }, sent ? t("saved_sent") : t("saved_queued")),

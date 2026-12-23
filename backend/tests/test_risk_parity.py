@@ -22,8 +22,12 @@ def test_js_and_python_engines_agree():
         [9, 16, 25, 36, 70], [None, 0, 20, 36, 38, 43, 60]):
         cases.append({"age": age, "weeks": weeks, "bp_sys": sys_, "bp_dia": dia, "hb": hb, "symptoms": []})
     for _ in range(1500):
+        vtype = rng.choice(["anc", "anc", "pnc"])
         cases.append({
-            "age": rng.randint(12, 45), "weeks": rng.choice([None, rng.randint(5, 44)]),
+            "age": rng.randint(12, 45),
+            "weeks": rng.choice([None, rng.randint(5, 44)]) if vtype == "anc" else None,
+            "visit_type": vtype,
+            "postpartum_days": rng.choice([None, rng.randint(0, 45)]) if vtype == "pnc" else None,
             "bp_sys": rng.choice([None, rng.randint(70, 190)]), "bp_dia": rng.choice([None, rng.randint(40, 120)]),
             "hb": rng.choice([None, round(rng.uniform(4, 15), 1)]),
             "symptoms": rng.sample(ALL_SYMPTOMS, rng.randint(0, 3)),
@@ -33,6 +37,9 @@ def test_js_and_python_engines_agree():
     js = json.loads(out.stdout)
     assert len(js) == len(cases)
     for c, j in zip(cases, js):
-        p = assess(c["age"], c["weeks"], c["bp_sys"], c["bp_dia"], c["hb"], c["symptoms"],
-                   c.get("entered_via", "app"), c.get("readback_confirmed", True)).as_dict()
+        p = assess(
+            c["age"], c["weeks"], c["bp_sys"], c["bp_dia"], c["hb"], c["symptoms"],
+            c.get("entered_via", "app"), c.get("readback_confirmed", True),
+            c.get("visit_type", "anc"), c.get("postpartum_days"),
+        ).as_dict()
         assert p == j, f"mismatch for {c}\npython={p}\njs={j}"

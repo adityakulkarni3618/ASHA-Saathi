@@ -1,15 +1,16 @@
 // Mirror of backend/app/risk.py. Gives the ASHA the same provisional answer with no network.
 // The server recomputes and is authoritative; tests/test_risk_parity.py keeps both in step.
-export const ENGINE_VERSION = "rules-1.1";
-export const CRITICAL = ["convulsions", "unconscious", "vaginal_bleeding"];
-export const DANGER = ["blurred_vision", "breathlessness", "leaking_fluid", "reduced_fetal_movement", "severe_abdominal_pain", "severe_headache"];
+export const ENGINE_VERSION = "rules-1.2";
+export const CRITICAL = ["convulsions", "heavy_postpartum_bleeding", "newborn_danger", "unconscious", "vaginal_bleeding"];
+export const DANGER = ["blurred_vision", "breathlessness", "foul_discharge", "high_fever_chills", "leaking_fluid", "reduced_fetal_movement", "severe_abdominal_pain", "severe_headache"];
 export const MILD = { fever: 20, severe_vomiting: 15, swelling: 15 };
 export const ALL_SYMPTOMS = [...CRITICAL, ...DANGER, ...Object.keys(MILD), "labour_pain"].sort();
 
 const nn = (x) => x !== null && x !== undefined;
 
-export function assess({ age, weeks, bp_sys, bp_dia, hb, symptoms, entered_via = "app", readback_confirmed = true }) {
+export function assess({ age, weeks, bp_sys, bp_dia, hb, symptoms, entered_via = "app", readback_confirmed = true, visit_type = "anc", postpartum_days = null }) {
   const sy = new Set((symptoms || []).filter((s) => ALL_SYMPTOMS.includes(s)));
+  const vtype = visit_type === "pnc" ? "pnc" : "anc";
   const a = { level: "low", score: 0, confidence: 95, uncertain: false, critical: false, advice: "routine", reasons: [], needs_officer: false, version: ENGINE_VERSION };
   let score = 0, forceHigh = false, suspect = false, conf = 95;
   const add = (code, points, severity, params = {}) => { score += points; a.reasons.push({ code, points, severity, params }); };
@@ -22,7 +23,11 @@ export function assess({ age, weeks, bp_sys, bp_dia, hb, symptoms, entered_via =
   }
   if (nn(hb) && !(hb >= 3 && hb <= 18)) { suspect = true; info("hb_implausible", { hb }); hb = null; }
   if (!nn(age) || !(age >= 10 && age <= 60)) { suspect = true; info("age_implausible", { age: nn(age) ? age : null }); }
-  if (nn(weeks) && !(weeks >= 1 && weeks <= 45)) { suspect = true; info("weeks_implausible", { weeks }); weeks = null; }
+  if (vtype === "anc") {
+    if (nn(weeks) && !(weeks >= 1 && weeks <= 45)) { suspect = true; info("weeks_implausible", { weeks }); weeks = null; }
+  } else {
+    if (nn(postpartum_days) && !(postpartum_days >= 0 && postpartum_days <= 42)) { suspect = true; info("pnc_days_implausible", { days: postpartum_days }); postpartum_days = null; }
+  }
 
   let bpHigh = false;
   if (bpPresent) {
@@ -41,7 +46,7 @@ export function assess({ age, weeks, bp_sys, bp_dia, hb, symptoms, entered_via =
     if (age < 18) add("age_young", 20, "watch", { age });
     else if (age >= 35) add("age_older", 15, "watch", { age });
   }
-  if (nn(weeks) && weeks >= 42) add("post_term", 20, "watch", { weeks });
+  if (vtype === "anc" && nn(weeks) && weeks >= 42) add("post_term", 20, "watch", { weeks });
 
   for (const s of [...CRITICAL].sort()) if (sy.has(s)) { add("sym_" + s, 70, "critical"); a.critical = true; forceHigh = true; }
   for (const s of [...DANGER].sort()) if (sy.has(s)) { add("sym_" + s, 45, "high"); forceHigh = true; }
@@ -56,7 +61,8 @@ export function assess({ age, weeks, bp_sys, bp_dia, hb, symptoms, entered_via =
 
   if (!nn(bp_sys) && !nn(bp_dia)) { conf -= 25; info("bp_missing"); }
   if (!nn(bp_sys) && !nn(bp_dia) && !nn(hb)) conf -= 15;
-  if (!nn(weeks)) conf -= 10;
+  if (vtype === "anc" && !nn(weeks)) conf -= 10;
+  if (vtype === "pnc" && !nn(postpartum_days)) conf -= 10;
   if (entered_via === "voice" && !readback_confirmed) { conf -= 40; info("voice_unconfirmed"); }
   if (suspect) conf = Math.min(conf, 30);
   conf = Math.max(5, Math.min(99, conf));

@@ -59,6 +59,7 @@ class Woman(Base):
     last_level: Mapped[str | None] = mapped_column(String(10), nullable=True)
     last_uncertain: Mapped[bool] = mapped_column(Boolean, default=False)
     next_visit_due: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    delivery_date: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     gravida: Mapped[int | None] = mapped_column(Integer, nullable=True)
     high_risk_history: Mapped[bool] = mapped_column(Boolean, default=False)
 
@@ -78,6 +79,8 @@ class Visit(Base):
     visit_date: Mapped[datetime] = mapped_column(DateTime)
     captured_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     synced_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    visit_type: Mapped[str] = mapped_column(String(8), default="anc")  # anc | pnc
+    postpartum_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
     weeks: Mapped[int | None] = mapped_column(Integer, nullable=True)
     bp_sys: Mapped[int | None] = mapped_column(Integer, nullable=True)
     bp_dia: Mapped[int | None] = mapped_column(Integer, nullable=True)

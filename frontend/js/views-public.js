@@ -1,6 +1,6 @@
 import { api } from "./api.js";
 import { t, getLang } from "./i18n.js";
-import { h, clear, confirmDialog, fmtDateTime, speakBtn, toast } from "./ui.js";
+import { h, clear, confirmDialog, fmtDateTime, speakBtn, scanQrDialog, canScanQr, toast } from "./ui.js";
 
 export function statusPage(ctx) {
   const out = h("div", { class: "card status-out", "aria-live": "polite" });
@@ -37,7 +37,8 @@ export function statusPage(ctx) {
 
   return h("section", { class: "page" },
     h("h1", null, t("status_title")),
-    h("label", { class: "field" }, h("span", { class: "field-label" }, t("status_enter")), input),
+    h("label", { class: "field" }, h("span", { class: "field-label" }, t("status_enter")),
+      h("div", { class: "row" }, input, canScanQr() ? h("button", { type: "button", class: "btn btn-secondary", onclick: () => scanQrDialog((code) => { input.value = code; check(); }) }, t("scan_card")) : null)),
     h("button", { class: "btn btn-primary btn-xl", onclick: check }, t("status_check")),
     out,
     h("p", { class: "muted small" }, t("status_sms")),

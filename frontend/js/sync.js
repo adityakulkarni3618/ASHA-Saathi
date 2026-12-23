@@ -20,8 +20,8 @@ export function newCode() {
 }
 export const prettyCode = (c) => (c ? c.slice(0, 4) + "-" + c.slice(4) : "");
 
-function nextVisitDue(nowIso, level, uncertain, weeks) {
-  const days = level === "high" || uncertain ? 1 : level === "watch" || (weeks != null && weeks >= 36) ? 7 : weeks != null && weeks >= 28 ? 14 : 28;
+function nextVisitDue(nowIso, level, uncertain, weeks, visitType = "anc", postpartumDays = null) {
+  const days = level === "high" || uncertain ? 1 : visitType === "pnc" ? (postpartumDays != null && postpartumDays <= 7 ? 3 : 7) : level === "watch" || (weeks != null && weeks >= 36) ? 7 : weeks != null && weeks >= 28 ? 14 : 28;
   return new Date(new Date(nowIso).getTime() + days * 86400000).toISOString();
 }
 
@@ -53,13 +53,15 @@ export async function registerWoman({ display_name, age, village_id, villageName
 export async function recordVisit(code, v) {
   const woman = await womanGet(code);
   const now = new Date().toISOString();
-  const risk = assess({ age: woman.age, weeks: v.weeks, bp_sys: v.bp_sys, bp_dia: v.bp_dia, hb: v.hb, symptoms: v.symptoms, entered_via: v.entered_via, readback_confirmed: v.readback_confirmed });
-  const op = { op: "create_visit", client_uuid: uuid(), woman_code: code, visit_date: now, captured_at: now, weeks: v.weeks ?? null, bp_sys: v.bp_sys ?? null, bp_dia: v.bp_dia ?? null,
+  const visit_type = v.visit_type === "pnc" ? "pnc" : "anc";
+  const postpartum_days = v.postpartum_days ?? null;
+  const risk = assess({ age: woman.age, weeks: v.weeks, bp_sys: v.bp_sys, bp_dia: v.bp_dia, hb: v.hb, symptoms: v.symptoms, entered_via: v.entered_via, readback_confirmed: v.readback_confirmed, visit_type, postpartum_days });
+  const op = { op: "create_visit", client_uuid: uuid(), woman_code: code, visit_date: now, captured_at: now, visit_type, postpartum_days, weeks: v.weeks ?? null, bp_sys: v.bp_sys ?? null, bp_dia: v.bp_dia ?? null,
     hb: v.hb ?? null, symptoms: v.symptoms || [], entered_via: v.entered_via || "app", readback_confirmed: v.readback_confirmed ?? true, assisted: !!v.assisted };
-  const local = { client_uuid: op.client_uuid, visit_date: now, weeks: op.weeks, bp_sys: op.bp_sys, bp_dia: op.bp_dia, hb: op.hb, symptoms: op.symptoms, risk, referral: null, state: "queued" };
+  const local = { client_uuid: op.client_uuid, visit_date: now, visit_type, postpartum_days, weeks: op.weeks, bp_sys: op.bp_sys, bp_dia: op.bp_dia, hb: op.hb, symptoms: op.symptoms, risk, referral: null, state: "queued" };
   woman.visits = [local, ...woman.visits];
   woman.last_level = risk.level; woman.last_uncertain = risk.uncertain; woman.last_visit_at = now;
-  woman.next_visit_due = nextVisitDue(now, risk.level, risk.uncertain, op.weeks);
+  woman.next_visit_due = nextVisitDue(now, risk.level, risk.uncertain, op.weeks, visit_type, postpartum_days);
   woman.overdue_days = null;
   woman.status = risk.needs_officer ? "Under review" : "Received";
   await womanPut(woman);

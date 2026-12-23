@@ -38,6 +38,7 @@ Then update `SECRET_KEY=<NEW_KEY>` in `.env` and restart `app` and `worker`.
 - **Outbound SMS:** Register DLT Entity + Template IDs for templates in `backend/app/sms_templates.py`, then set `SMS_PROVIDER=msg91` (or `twilio` / `webhook`).
 - **Inbound SMS:** Point gateway webhook to `POST /api/sms/inbound` with header `X-Webhook-Secret: <SMS_WEBHOOK_SECRET>`.
 - **Inbound IVR:** Point Exotel/Twilio voice webhook to `POST /api/ivr/inbound?format=twiml` with header `X-Webhook-Secret: <SMS_WEBHOOK_SECRET>`.
+- **Optional Server Whisper:** Build with `docker build -f Dockerfile.whisper -t asha-saathi:whisper .` if field phones require server-side speech-to-text via `/api/voice/transcribe`.
 
 ## 5. DPDP Act 2023 & Clinical Governance Checklist (Before Live Patients)
 - [ ] Medical Officer sign-off on all rules and thresholds in [CLINICAL_SAFETY.md](CLINICAL_SAFETY.md) (`rules-1.1`).

@@ -1,6 +1,7 @@
 // Small DOM helpers. All text goes through text nodes, never innerHTML, so nothing a user or the
 // server sends can inject markup.
 import { t, reasonText, getLang, SPEECH_LANG } from "./i18n.js";
+import { qrSvg } from "./qr.js";
 
 export function h(tag, attrs, ...kids) {
   const el = document.createElement(tag);
@@ -39,26 +40,53 @@ const SHAPES = {
 export const levelKey = (level, uncertain) => (uncertain && level === "low" ? "uncertain" : level);
 export const icon = (name, size) => svg(SHAPES[name] || [], size);
 
-// Pure-JS offline Code-39-style visual barcode SVG for printed cards (zero external dependencies).
+// Offline scannable ISO QR code SVG for printed cards (zero external dependencies).
 export function codeBarcode(code) {
-  const s = document.createElementNS(NS, "svg");
-  s.setAttribute("viewBox", "0 0 144 34"); s.setAttribute("width", "144"); s.setAttribute("height", "34");
-  s.setAttribute("aria-hidden", "true");
-  let x = 4;
-  for (let i = 0; i < code.length; i++) {
-    const v = code.charCodeAt(i);
-    for (let b = 0; b < 5; b++) {
-      const wide = ((v >> b) & 1) ? 3 : 1.5;
-      if (b % 2 === 0) {
-        const r = document.createElementNS(NS, "rect");
-        r.setAttribute("x", String(x)); r.setAttribute("y", "2"); r.setAttribute("width", String(wide)); r.setAttribute("height", "28");
-        r.setAttribute("fill", "#15222b"); s.append(r);
-      }
-      x += wide + 1.5;
-    }
-    x += 2;
+  return qrSvg("ASHA:" + String(code || "").replace(/[^A-Z0-9]/gi, "").toUpperCase(), 116);
+}
+
+export function canScanQr() {
+  return typeof window !== "undefined" && "BarcodeDetector" in window && navigator.mediaDevices?.getUserMedia;
+}
+
+export async function scanQrDialog(onCode) {
+  if (!canScanQr()) { toast(t("scan_unsupported"), "err"); return; }
+  let stream = null, raf = 0;
+  const video = h("video", { playsinline: true, muted: true, style: "width:100%;border-radius:12px;background:#000" });
+  const dlg = h("dialog", { class: "dialog" },
+    h("h2", null, t("scan_card")),
+    h("p", { class: "muted small" }, t("scan_hint")),
+    video,
+    h("div", { class: "row" }, h("button", { class: "btn btn-quiet", onclick: () => dlg.close() }, t("cancel"))));
+  const cleanup = () => {
+    if (raf) cancelAnimationFrame(raf);
+    if (stream) stream.getTracks().forEach((tr) => tr.stop());
+    dlg.remove();
+  };
+  dlg.addEventListener("close", cleanup);
+  document.body.append(dlg);
+  dlg.showModal();
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+    video.srcObject = stream;
+    await video.play();
+    const detector = new window.BarcodeDetector({ formats: ["qr_code"] });
+    const tick = async () => {
+      if (!dlg.open) return;
+      try {
+        const codes = await detector.detect(video);
+        if (codes.length && codes[0].rawValue) {
+          const clean = codes[0].rawValue.replace(/^ASHA:/i, "").replace(/[^A-Z0-9]/gi, "").toUpperCase();
+          if (clean.length === 8) { dlg.close(); onCode(clean); return; }
+        }
+      } catch {}
+      raf = requestAnimationFrame(tick);
+    };
+    tick();
+  } catch {
+    dlg.close();
+    toast(t("scan_unsupported"), "err");
   }
-  return s;
 }
 
 export function riskTile(risk, { big = false } = {}) {

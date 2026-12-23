@@ -232,5 +232,83 @@ def test_audit_filters_and_zero_pii_leak_guard(client, asha, officer, admin):
     assert "LeakGuardWoman" not in aud_txt and "LeakGuardWoman" not in out_txt
 
 
+def test_pnc_42_day_screening_and_schedule(client, asha, officer, db):
+    reg = sync(client, asha, woman_op(code="PNCW2345"))
+    code = reg[0]["data"]["code"]
+
+    # Normal day-3 PNC visit without pregnancy weeks stays confident & low risk
+    r_ok = sync(client, asha, visit_op(code, visit_type="pnc", postpartum_days=3, weeks=None, bp_sys=118, bp_dia=76, hb=11.0))
+    assert r_ok[0]["status"] == "ok" and r_ok[0]["data"]["visit_type"] == "pnc"
+    assert r_ok[0]["data"]["risk"]["level"] == "low" and r_ok[0]["data"]["risk"]["uncertain"] is False
+
+    # Critical PNC newborn danger or heavy postpartum bleeding triggers 108 + officer queue
+    r_crit = sync(client, asha, visit_op(code, visit_type="pnc", postpartum_days=5, weeks=None, symptoms=["heavy_postpartum_bleeding", "newborn_danger"]))
+    assert r_crit[0]["data"]["risk"]["critical"] is True and r_crit[0]["data"]["risk"]["advice"] == "call_108"
+    w = db.execute(select(Woman).where(Woman.code == code)).scalar_one()
+    assert w.delivery_date is not None
+
+
+def test_108_call_audit_and_whisper_endpoint(client, asha, officer, monkeypatch):
+    reg = sync(client, asha, woman_op(code="AMBU2345"))
+    code = reg[0]["data"]["code"]
+    tap = client.post("/api/events/108", json={"woman_code": code, "visit_uuid": "v-108"}, headers=asha)
+    assert tap.status_code == 200 and tap.json()["logged"] is True
+    aud = client.get("/api/audit?action=ambulance_call_tapped", headers=officer).json()
+    assert len(aud) >= 1 and aud[0]["details"]["visit_uuid"] == "v-108"
+
+    # Whisper missing -> 501; >5MB -> 413; mocked model -> NLU parsed
+    from app.routers import field
+
+    def _missing():
+        raise ImportError("no faster_whisper")
+
+    monkeypatch.setattr(field, "_whisper_model", _missing)
+    r501 = client.post("/api/voice/transcribe?lang=mr", files={"audio": ("v.webm", b"abc", "audio/webm")}, headers=asha)
+    assert r501.status_code == 501
+
+    class _Seg:
+        def __init__(self, text):
+            self.text = text
+
+    class _MockModel:
+        def transcribe(self, path, language=None):
+            return [_Seg("रक्तदाब १५० बाय १००"), _Seg("डोकेदुखी")], None
+
+    monkeypatch.setattr(field, "_whisper_model", lambda: _MockModel())
+    r413 = client.post("/api/voice/transcribe?lang=mr", files={"audio": ("big.webm", b"x" * (5 * 1024 * 1024 + 5), "audio/webm")}, headers=asha)
+    assert r413.status_code == 413
+    r200 = client.post("/api/voice/transcribe?lang=mr", files={"audio": ("v.webm", b"audio-bytes", "audio/webm")}, headers=asha)
+    assert r200.status_code == 200
+    assert r200.json()["fields"]["bp_sys"] == 150 and "severe_headache" in r200.json()["fields"]["symptoms"]
+
+
+def test_qr_encoder_and_concurrent_audit_chain(db):
+    import json
+    import shutil
+    import subprocess
+    from concurrent.futures import ThreadPoolExecutor
+    from pathlib import Path
+
+    from app import audit
+    from app.db import SessionLocal
+
+    if shutil.which("node"):
+        qr_js = (Path(__file__).resolve().parents[2] / "frontend" / "js" / "qr.js").as_uri()
+        script = f"import {{ encodeQr }} from '{qr_js}'; const m=encodeQr('ASHA:K7M2Q9XD'); console.log(JSON.stringify({{len:m.length,tl:m[0][0],tr:m[0][24],bl:m[24][0],c:m[3][3]}}));"
+        out = subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True, text=True, check=True)
+        res = json.loads(out.stdout)
+        assert res == {"len": 25, "tl": 1, "tr": 1, "bl": 1, "c": 1}
+
+    def _append(i):
+        with SessionLocal() as s:
+            audit.log(s, None, "concurrent_test", "test", str(i), {"i": i})
+            s.commit()
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        list(pool.map(_append, range(18)))
+    assert audit.verify_chain(db)["ok"] is True
+
+
+
 
 
