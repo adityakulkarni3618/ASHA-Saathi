@@ -549,9 +549,11 @@ export async function simulatorView() {
   const ivrFrom = h("input", { class: "input", value: "9000000001", placeholder: "Caller phone" });
   const ivrAction = h("select", { class: "input" }, ["welcome", "screen", "status", "withdraw"].map((a) => h("option", { value: a }, a)));
   const ivrCode = h("input", { class: "input", placeholder: "Woman 8-char code (e.g. ABCD2345)" });
-  const ivrDigits = h("input", { class: "input", value: "1", placeholder: "DTMF digits (1=bleed, 2=headache/blur/swell, 3=movement, 4=fever)" });
+  const ivrDigits = h("input", { class: "input", value: "1", placeholder: "DTMF (1=bleed, 2=headache, 8=PNC bleed, 9=newborn)" });
   const ivrConfirm = h("select", { class: "input" }, [["", "Read-back first (no confirm)"], ["1", "1 = Confirm & save"]].map(([v, lbl]) => h("option", { value: v }, lbl)));
   const ivrLang = h("select", { class: "input" }, [["mr", "Marathi"], ["hi", "Hindi"], ["en", "English"]].map(([v, lbl]) => h("option", { value: v }, lbl)));
+  const ivrType = h("select", { class: "input" }, [["anc", "ANC (Pregnancy)"], ["pnc", "PNC (Postnatal)"]].map(([v, lbl]) => h("option", { value: v }, lbl)));
+  const ivrPncDays = h("input", { class: "input", type: "number", min: 0, max: 42, placeholder: "PNC day (0–42)" });
   const ivrOut = h("pre", { class: "note mono small", style: "white-space:pre-wrap" }, "Trigger an IVR call step to preview voice prompts / TwiML.");
 
   return h("section", { class: "page wide" },
@@ -563,7 +565,7 @@ export async function simulatorView() {
         h("label", { class: "field" }, h("span", { class: "field-label" }, "From phone"), smsFrom),
         h("label", { class: "field" }, h("span", { class: "field-label" }, "Message"), smsText),
         h("div", { class: "chips" },
-          [["VISIT (High BP)", "VISIT ABCD2345 BP 152/102 HB 8.5 WK 34 SYM headache"], ["STATUS", "STATUS ABCD2345"], ["WITHDRAW", "WITHDRAW ABCD2345"]].map(([lbl, cmd]) =>
+          [["VISIT (High BP)", "VISIT ABCD2345 BP 152/102 HB 8.5 WK 34 SYM headache"], ["VISIT (PNC Day 4)", "VISIT ABCD2345 PNC 4 BP 118/76 HB 10.5"], ["STATUS", "STATUS ABCD2345"], ["WITHDRAW", "WITHDRAW ABCD2345"]].map(([lbl, cmd]) =>
             h("button", { type: "button", class: "chip-toggle", onclick: () => { smsText.value = cmd; } }, lbl))),
         h("button", { class: "btn btn-primary", onclick: async () => {
           try {
@@ -577,12 +579,14 @@ export async function simulatorView() {
         h("div", { class: "row" }, ivrFrom, ivrLang),
         h("div", { class: "row" }, ivrAction, ivrCode),
         h("div", { class: "row" }, ivrDigits, ivrConfirm),
+        h("div", { class: "row" }, ivrType, ivrPncDays),
         h("div", { class: "row" },
           h("button", { class: "btn btn-primary", onclick: async () => {
             try {
               const r = await api("/api/admin/sim/ivr?format=json", { method: "POST", body: {
                 from: ivrFrom.value, action: ivrAction.value, code: ivrCode.value, digits: ivrDigits.value,
-                confirm: ivrConfirm.value, lang: ivrLang.value, call_sid: "SIM-" + Date.now(),
+                confirm: ivrConfirm.value, lang: ivrLang.value, visit_type: ivrType.value,
+                postpartum_days: ivrPncDays.value ? Number(ivrPncDays.value) : null, call_sid: "SIM-" + Date.now(),
               } });
               ivrOut.textContent = JSON.stringify(r, null, 2);
             } catch (e) { ivrOut.textContent = e.message; }
@@ -591,7 +595,8 @@ export async function simulatorView() {
             try {
               const r = await api("/api/admin/sim/ivr?format=twiml", { method: "POST", raw: true, body: {
                 from: ivrFrom.value, action: ivrAction.value, code: ivrCode.value, digits: ivrDigits.value,
-                confirm: ivrConfirm.value, lang: ivrLang.value, call_sid: "SIM-" + Date.now(),
+                confirm: ivrConfirm.value, lang: ivrLang.value, visit_type: ivrType.value,
+                postpartum_days: ivrPncDays.value ? Number(ivrPncDays.value) : null, call_sid: "SIM-" + Date.now(),
               } });
               ivrOut.textContent = await r.text();
             } catch (e) { ivrOut.textContent = e.message; }

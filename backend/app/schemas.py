@@ -144,6 +144,8 @@ class IvrInboundIn(BaseModel):
     bp_dia: int | None = None
     hb: float | None = None
     weeks: int | None = None
+    visit_type: Literal["anc", "pnc"] = "anc"
+    postpartum_days: int | None = None
 
     model_config = {"populate_by_name": True}
 

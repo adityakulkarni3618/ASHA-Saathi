@@ -355,6 +355,43 @@ def test_multi_phc_supervisor_stats_and_prometheus_metrics(client, asha, officer
     assert "SecretMetricName" not in m.text
 
 
+def test_pnc_sms_ivr_localized_status_and_audio_assets(client, asha):
+    from pathlib import Path
+
+    sync(client, asha, woman_op(phone="9444455555", code="PNCS2345"))
+    hdr = {"X-Webhook-Secret": "hook"}
+
+    # SMS PNC visit with day-4 and heavy postpartum bleeding
+    r_sms = client.post(
+        "/api/sms/inbound",
+        json={"from": "9000000001", "text": "VISIT PNCS2345 PNC 4 BP 118/76 SYM heavy bleeding"},
+        headers=hdr,
+    )
+    assert r_sms.status_code == 200 and "108" in r_sms.json()["reply"]
+
+    # Localized bilingual SMS STATUS reply keeps canonical English AND Marathi label
+    r_st = client.post("/api/sms/inbound", json={"from": "9444455555", "text": "STATUS PNCS2345"}, headers=hdr).json()
+    assert "Under review" in r_st["reply"] and "/" in r_st["reply"]
+
+    # IVR PNC screening via DTMF 8 (heavy postpartum bleeding) and 9 (newborn danger)
+    r_ivr = client.post(
+        "/api/ivr/inbound",
+        json={
+            "from": "9000000001", "action": "screen", "code": "PNCS2345",
+            "visit_type": "pnc", "postpartum_days": 5, "digits": "89", "confirm": "1",
+            "lang": "mr", "call_sid": "CA-PNC-1",
+        },
+        headers=hdr,
+    ).json()
+    assert r_ivr["ok"] is True and r_ivr["risk_level"] == "high" and r_ivr["advice"] == "call_108"
+
+    # Bundled offline WAV cues exist and are non-empty RIFF headers
+    audio_dir = Path(__file__).resolve().parents[2] / "frontend" / "audio"
+    for name in ("low.wav", "watch.wav", "high.wav", "uncertain.wav"):
+        data = (audio_dir / name).read_bytes()
+        assert data[:4] == b"RIFF" and len(data) > 1000
+
+
 
 
 

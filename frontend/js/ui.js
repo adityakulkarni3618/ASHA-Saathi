@@ -134,12 +134,28 @@ export const fmtAgo = (iso) => {
   const m = Math.round((Date.now() - new Date(iso)) / 60000);
   return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : fmtDate(iso);
 };
-export function speak(text, lang = getLang()) {
+export function playRiskCue(cueKey = "watch") {
+  const safe = ["low", "watch", "high", "uncertain"].includes(cueKey) ? cueKey : "watch";
+  try {
+    const a = new Audio(`/audio/${safe}.wav`);
+    a.play().catch(() => {});
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function speak(text, lang = getLang(), cueKey = "watch") {
+  playRiskCue(cueKey);
   if (typeof window === "undefined" || !("speechSynthesis" in window) || !text) return false;
   try {
     window.speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(text);
-    u.lang = SPEECH_LANG[lang] || "en-IN";
+    const target = SPEECH_LANG[lang] || "en-IN";
+    u.lang = target;
+    const voices = window.speechSynthesis.getVoices?.() || [];
+    const match = voices.find((v) => v.lang?.toLowerCase().startsWith(lang));
+    if (match) u.voice = match;
     u.rate = 0.92;
     window.speechSynthesis.speak(u);
     return true;
@@ -148,15 +164,14 @@ export function speak(text, lang = getLang()) {
   }
 }
 
-export function speakBtn(textOrFn, langOrFn = getLang) {
-  if (typeof window === "undefined" || !("speechSynthesis" in window)) return null;
+export function speakBtn(textOrFn, langOrFn = getLang, cueKey = "watch") {
   return h("button", {
     type: "button",
     class: "btn btn-quiet btn-speak no-print",
     onclick: () => {
       const txt = typeof textOrFn === "function" ? textOrFn() : textOrFn;
       const lng = typeof langOrFn === "function" ? langOrFn() : langOrFn;
-      speak(txt, lng);
+      speak(txt, lng, cueKey);
     },
   }, "🔊 " + t("listen"));
 }

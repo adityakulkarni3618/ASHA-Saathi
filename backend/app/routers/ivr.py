@@ -27,7 +27,7 @@ from ..models import User, Woman
 from ..schemas import IvrInboundIn
 from ..security import normalize_code, normalize_phone, subject_hash, valid_code
 from ..services import OpError
-from .sms import ADVICE_TXT, LEVEL_TXT
+from .sms import ADVICE_TXT, LEVEL_TXT, STATUS_TXT
 
 router = APIRouter(prefix="/api/ivr", tags=["ivr"])
 
@@ -39,6 +39,8 @@ _DTMF_SYMPTOMS = {
     "5": ["convulsions"],
     "6": ["leaking_fluid"],
     "7": ["labour_pain"],
+    "8": ["heavy_postpartum_bleeding"],
+    "9": ["newborn_danger"],
 }
 _VOICE_LANG = {"mr": "mr-IN", "hi": "hi-IN", "en": "en-IN"}
 _PROMPTS = {
@@ -121,7 +123,8 @@ def inbound(
         if w is None:
             return _reply({"action": "status", "lang": lang, "ok": False, "say": p["bad_code"]}, lang, format)
         st = services.status_label(w)
-        return _reply({"action": "status", "lang": lang, "ok": True, "status": st, "say": p["status"].format(status=st)}, lang, format)
+        loc_st = STATUS_TXT.get(lang, STATUS_TXT["en"]).get(st, st)
+        return _reply({"action": "status", "lang": lang, "ok": True, "status": st, "say": p["status"].format(status=loc_st)}, lang, format)
 
     if body.action == "withdraw":
         if w is None:
@@ -165,6 +168,8 @@ def inbound(
     op = {
         "client_uuid": "ivr-" + hashlib.sha256(call_key.encode()).hexdigest()[:40],
         "woman_code": code,
+        "visit_type": body.visit_type,
+        "postpartum_days": body.postpartum_days,
         "bp_sys": body.bp_sys,
         "bp_dia": body.bp_dia,
         "hb": body.hb,

@@ -418,7 +418,7 @@ export async function result(ctx) {
   return h("section", { class: "page" },
     h("h1", null, t("result_title")), h("p", { class: "big-name" }, w ? w.display_name : ""),
     riskTile(risk, { big: true }), h("p", { class: "advice" }, t("adv_" + risk.advice)),
-    speakBtn(spokenSummary, getLang),
+    speakBtn(spokenSummary, getLang, key),
     risk.advice === "call_108" ? h("a", { class: "btn btn-danger btn-xl no-print", href: "tel:108", onclick: () => {
       const s = getSession();
       if (navigator.onLine && s?.token) {
