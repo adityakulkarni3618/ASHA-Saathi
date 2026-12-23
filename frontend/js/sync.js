@@ -3,6 +3,7 @@
 // "already done", so retries after a dropped connection can never duplicate or lose a request.
 import { api, ApiError, getSession } from "./api.js";
 import { queueAll, queuePut, queueDel, womenAll, womanPut, womanGet, womanDel, womenReplace, kvGet, kvSet } from "./db.js";
+import { isVaultLocked } from "./crypto.js";
 import { assess } from "./risk.js";
 
 export const bus = new EventTarget();
@@ -26,6 +27,7 @@ function nextVisitDue(nowIso, level, uncertain, weeks, visitType = "anc", postpa
 }
 
 export async function refreshCounts() {
+  if (isVaultLocked()) return;
   const q = await queueAll();
   state.pending = q.filter((i) => i.status === "pending").length;
   state.failed = q.filter((i) => i.status === "failed").length;
@@ -91,7 +93,7 @@ export function syncSoon(ms = 300) { clearTimeout(timer); timer = setTimeout(syn
 
 let syncingRun = null;
 export function syncNow() {
-  if (!navigator.onLine || !getSession()) return Promise.resolve();
+  if (!navigator.onLine || !getSession() || isVaultLocked()) return Promise.resolve();
   return (syncingRun ||= doSyncLoop().finally(() => { syncingRun = null; }));
 }
 
@@ -158,7 +160,7 @@ export function refreshFromServer() {
   return (refreshing ||= doRefresh().finally(() => { refreshing = null; }));
 }
 async function doRefresh() {
-  if (!navigator.onLine || !getSession() || getSession().user.role !== "asha") { await refreshCounts(); return; }
+  if (!navigator.onLine || !getSession() || getSession().user.role !== "asha" || isVaultLocked()) { await refreshCounts(); return; }
   try {
     const data = await api("/api/bootstrap");
     await kvSet("villages", data.villages);

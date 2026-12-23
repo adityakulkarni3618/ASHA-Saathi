@@ -1,7 +1,8 @@
 import { api, ApiError, events, getSession, loadSession, saveSession, clearSession } from "./api.js";
 import { LANGS, getLang, setLang, t } from "./i18n.js";
-import { kvGet, kvSet, queueAll, wipe } from "./db.js";
-import { bus, state, startSync, refreshCounts, refreshFromServer } from "./sync.js";
+import { kvGet, kvSet, queueAll, rawReadAll, wipe } from "./db.js";
+import { initVault, hasPinEnabled, isVaultLocked, lockVault, unlockWithPin, enablePin, disablePin, resetVaultState } from "./crypto.js";
+import { bus, state, startSync, refreshCounts, refreshFromServer, syncNow } from "./sync.js";
 import { h, clear, confirmDialog, toast } from "./ui.js";
 import * as A from "./views-asha.js";
 import * as O from "./views-officer.js";
@@ -53,11 +54,60 @@ function header() {
       await p.prompt(); await p.userChoice.catch(() => {}); route();
     } }, t("install_app")) : null,
     user ? h("button", { class: "btn btn-quiet signout", onclick: openPasswordDialog }, t("change_pw")) : null,
+    user?.role === "asha" && !isVaultLocked() ? h("button", { class: "btn btn-quiet signout", onclick: openPinDialog }, (hasPinEnabled() ? "🔒 " : "") + t("pin_btn")) : null,
     user ? h("button", { class: "btn btn-quiet signout", onclick: signOut }, t("sign_out")) : null,
     user?.role === "asha" ? chip() : null);
 }
+function openPinDialog() {
+  const pinIn = h("input", { class: "input num", type: "password", inputmode: "numeric", maxlength: 6, placeholder: "••••", "aria-label": t("pin_enter") });
+  const err = h("p", { class: "error", role: "alert" });
+  const active = hasPinEnabled();
+  const dlg = h("dialog", { class: "dialog" },
+    h("h2", null, t("pin_title")),
+    h("p", { class: "muted small" }, t("pin_hint")),
+    h("label", { class: "field" }, h("span", { class: "field-label" }, t("pin_enter")), pinIn),
+    err,
+    h("div", { class: "row" },
+      h("button", { class: "btn btn-quiet", onclick: () => dlg.close() }, t("cancel")),
+      active ? h("button", { class: "btn btn-secondary", onclick: () => { dlg.close(); lockVault(); route(); } }, t("pin_lock_now")) : null,
+      active ? h("button", { class: "btn btn-danger-quiet", style: "margin-top:0", onclick: async () => { await disablePin(); dlg.close(); toast(t("pin_removed"), "ok"); route(); } }, t("pin_remove")) : null,
+      h("button", { class: "btn btn-primary", onclick: async () => {
+        err.textContent = "";
+        const val = pinIn.value.trim();
+        if (!/^\d{4,6}$/.test(val)) { err.textContent = t("pin_bad"); return; }
+        await enablePin(val);
+        dlg.close();
+        toast(t("pin_saved"), "ok");
+        route();
+      } }, t("save"))));
+  dlg.addEventListener("close", () => dlg.remove());
+  document.body.append(dlg);
+  dlg.showModal();
+}
+function unlockView() {
+  const pinIn = h("input", { class: "input num", type: "password", inputmode: "numeric", maxlength: 6, placeholder: "••••", "aria-label": t("pin_enter") });
+  const err = h("p", { class: "error", role: "alert" });
+  const submit = async () => {
+    err.textContent = "";
+    if (await unlockWithPin(pinIn.value.trim())) {
+      await refreshCounts();
+      syncNow();
+      route();
+    } else {
+      err.textContent = t("wrong_pin");
+    }
+  };
+  pinIn.addEventListener("keydown", (e) => { if (e.key === "Enter") submit(); });
+  return h("section", { class: "page login" },
+    h("h1", null, "🔒 " + t("vault_locked_title")),
+    h("p", { class: "muted" }, t("vault_locked_hint")),
+    h("label", { class: "field" }, h("span", { class: "field-label" }, t("pin_enter")), pinIn),
+    err,
+    h("button", { class: "btn btn-primary btn-xl", onclick: submit }, t("unlock")),
+    h("a", { class: "btn btn-danger btn-xl", href: "tel:108" }, t("call_108")));
+}
 function nav() {
-  if (!ctx.user) return null;
+  if (!ctx.user || (ctx.user.role === "asha" && isVaultLocked())) return null;
   const path = location.hash.slice(1) || "/";
   if (ctx.user.role === "asha") return h("nav", { class: "bottom no-print" }, ASHA_TABS.map(([p, k]) => h("a", { href: "#" + p, class: path === p ? "on" : "" }, t(k) + (p === "/sync" && state.pending + state.failed ? ` (${state.pending + state.failed})` : ""))));
   const tabs = ctx.user.role === "admin" ? [...OFFICER_TABS, ["/outbox", "SMS outbox"], ["/simulator", "Phone Sim"], ["/admin", "Admin"]] : OFFICER_TABS;
@@ -71,10 +121,10 @@ function paint(body) {
 }
 
 async function signOut() {
-  const q = await queueAll();
-  if (q.length && !(await confirmDialog({ title: t("sign_out") + "?", body: t("pending_n", { n: q.length }) + ". " + t("session_expired"), confirmLabel: t("sign_out") }))) return;
+  const q = isVaultLocked() ? [{ locked: true }] : await queueAll();
+  if (q.length && !(await confirmDialog({ title: t("sign_out") + "?", body: (isVaultLocked() ? t("vault_locked_hint") : t("pending_n", { n: q.length }) + ". ") + t("session_expired"), confirmLabel: t("sign_out") }))) return;
   await clearSession();
-  if (!q.length) await wipe(); // nothing waiting: leave no health data on a shared phone
+  if (!q.length || isVaultLocked()) { await wipe(); await resetVaultState(); } // leave no health data on a shared phone
   ctx.user = null;
   ctx.go("/login");
 }
@@ -89,8 +139,8 @@ function loginView() {
     try {
       const r = await api("/api/auth/login", { method: "POST", body: { username: u.value.trim(), password: p.value }, auth: false });
       const owner = await kvGet("owner");
-      if (owner && owner !== r.user.id && (await queueAll()).length) { err.textContent = "Unsent records from another user are on this phone. Ask them to sign in and send first."; return; }
-      if (owner && owner !== r.user.id) await wipe();
+      if (owner && owner !== r.user.id && (await rawReadAll("queue")).length) { err.textContent = "Unsent records from another user are on this phone. Ask them to sign in and send first."; return; }
+      if (owner && owner !== r.user.id) { await wipe(); await resetVaultState(); }
       await kvSet("owner", r.user.id);
       await saveSession(r); ctx.user = r.user;
       if (r.user.role !== "asha") setLang("en");
@@ -115,6 +165,7 @@ async function route() {
     if (path === "/status") return paint(statusPage(ctx));
     if (!ctx.user) { if (path !== "/login") return ctx.go("/login"); return paint(loginView()); }
     const asha = ctx.user.role === "asha";
+    if (asha && isVaultLocked()) return paint(unlockView());
     let view;
     if (asha) {
       view = ({ "/": () => A.home(ctx), "/women": () => A.womenList(ctx), "/woman": () => A.womanDetail(ctx, arg), "/register": () => A.register(ctx),
@@ -152,14 +203,24 @@ bus.addEventListener("data", () => { if (ctx.user && ["", "women", "sync", "woma
 window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); ctx.installPrompt = e; if (ctx.user?.role === "asha" || !ctx.user) route(); });
 window.addEventListener("hashchange", route);
 
+let lastActivity = Date.now();
+["pointerdown", "keydown"].forEach((ev) => window.addEventListener(ev, () => { lastActivity = Date.now(); }, { passive: true }));
+setInterval(() => {
+  const idleMs = Number(localStorage.getItem("idle_lock_ms")) || 300000;
+  if (ctx.user?.role === "asha" && hasPinEnabled() && !isVaultLocked() && Date.now() - lastActivity >= idleMs) {
+    if (lockVault()) route();
+  }
+}, 5000);
+
 (async () => {
   document.documentElement.lang = getLang();
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+  await initVault();
   const s = await loadSession();
   if (s) {
     ctx.user = s.user;
     if (s.user.role !== "asha") setLang("en");
-    else startSync();
+    else if (!isVaultLocked()) startSync();
     try { ctx.user = await api("/api/auth/me"); } catch (e) { if (e instanceof ApiError && !e.network && e.status === 401) { ctx.user = null; } }
   }
   await refreshCounts();

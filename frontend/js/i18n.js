@@ -64,6 +64,11 @@ const S = {
     td_none: "None today", td_td1: "Td-1", td_td2: "Td-2", td_booster: "Td Booster",
     birth_doses: "Newborn birth doses given", dose_bcg: "BCG", dose_opv0: "OPV-0", dose_hepb: "HepB-0",
     ifa_total: "IFA: {n} tabs", td_chip: "Td: {v}", birth_chip: "Birth doses: {v}",
+    pin_btn: "Lock PIN", pin_title: "Shared-phone Lock PIN", pin_hint: "Protect offline records with a 4–6 digit PIN and auto-lock after 5 minutes idle.",
+    pin_enter: "Enter 4–6 digit PIN", pin_saved: "Lock PIN enabled (data encrypted)", pin_removed: "Lock PIN removed",
+    pin_lock_now: "Lock screen now", pin_remove: "Remove PIN", pin_bad: "PIN must be 4–6 digits",
+    vault_locked_title: "Screen locked", vault_locked_hint: "Enter your Lock PIN to view patient records on this phone.",
+    unlock: "Unlock", wrong_pin: "Wrong PIN. Try again.",
   },
   mr: {
     app_name: "आशा साथी", tagline: "प्रत्येक गरोदर महिलेसाठी तपासणीचा साथी",
@@ -129,6 +134,11 @@ const S = {
     td_none: "आज नाही", td_td1: "Td-1", td_td2: "Td-2", td_booster: "Td बूस्टर",
     birth_doses: "नवजात बाळाचे जन्म डोस", dose_bcg: "BCG", dose_opv0: "OPV-0", dose_hepb: "HepB-0",
     ifa_total: "IFA: {n} गोळ्या", td_chip: "Td: {v}", birth_chip: "जन्म लस: {v}",
+    pin_btn: "लॉक पिन", pin_title: "शेअर केलेल्या फोनसाठी पिन", pin_hint: "ऑफलाइन माहिती सुरक्षित ठेवण्यासाठी 4–6 अंकी पिन ठेवा (5 मिनिटांनंतर आपोआप लॉक होईल).",
+    pin_enter: "4–6 अंकी पिन टाका", pin_saved: "लॉक पिन सुरू झाला (माहिती एन्क्रिप्ट केली)", pin_removed: "लॉक पिन काढला",
+    pin_lock_now: "आता लॉक करा", pin_remove: "पिन काढा", pin_bad: "पिन 4–6 अंकांचा असावा",
+    vault_locked_title: "स्क्रीन लॉक आहे", vault_locked_hint: "फोनवरील माहिती पाहण्यासाठी तुमचा पिन टाका.",
+    unlock: "उघडा", wrong_pin: "चुकीचा पिन. पुन्हा प्रयत्न करा.",
   },
   hi: {
     app_name: "आशा साथी", tagline: "हर गर्भवती महिला के लिए जाँच का साथी",
@@ -194,6 +204,11 @@ const S = {
     td_none: "आज नहीं", td_td1: "Td-1", td_td2: "Td-2", td_booster: "Td बूस्टर",
     birth_doses: "नवजात शिशु के जन्म टीके", dose_bcg: "BCG", dose_opv0: "OPV-0", dose_hepb: "HepB-0",
     ifa_total: "IFA: {n} गोलियाँ", td_chip: "Td: {v}", birth_chip: "जन्म टीके: {v}",
+    pin_btn: "लॉक पिन", pin_title: "साझा फ़ोन लॉक पिन", pin_hint: "ऑफ़लाइन जानकारी सुरक्षित रखने के लिए 4–6 अंकों का पिन लगाएँ (5 मिनट बाद अपने आप लॉक)।",
+    pin_enter: "4–6 अंकों का पिन लिखें", pin_saved: "लॉक पिन चालू (डेटा एन्क्रिप्टेड)", pin_removed: "लॉक पिन हटाया गया",
+    pin_lock_now: "अभी लॉक करें", pin_remove: "पिन हटाएँ", pin_bad: "पिन 4–6 अंकों का होना चाहिए",
+    vault_locked_title: "स्क्रीन लॉक है", vault_locked_hint: "फ़ोन के रिकॉर्ड देखने के लिए अपना लॉक पिन डालें।",
+    unlock: "अनलॉक करें", wrong_pin: "गलत पिन। फिर कोशिश करें।",
   },
 };
 
