@@ -26,6 +26,19 @@ jobs:
       - name: Frontend syntax check
         run: for f in frontend/js/*.js frontend/sw.js; do node --check "$f"; done
 
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: |
+          pip install -r backend/requirements-dev.txt
+          pip install playwright
+          playwright install chromium
+      - name: Browser E2E (offline sync, crypto PIN lock, PNC/preventive, SSE queue, IVR simulator)
+        run: cd backend && python tests/e2e_browser.py
+
   postgres:
     runs-on: ubuntu-latest
     services:

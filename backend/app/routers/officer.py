@@ -1,11 +1,15 @@
-from fastapi import APIRouter, Depends, HTTPException
+import asyncio
+import json
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import StreamingResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .. import audit, services
-from ..db import get_db, iso, utcnow
+from ..db import SessionLocal, get_db, iso, utcnow
 from ..deps import require
-from ..models import AuditLog, ConsentRecord, Referral, SmsMessage, User, Visit, Woman
+from ..models import PHC, AuditLog, ConsentRecord, Referral, SmsMessage, User, Visit, Woman
 from ..schemas import DecisionIn, OutcomeIn
 from ..services import OpError
 
@@ -14,6 +18,59 @@ router = APIRouter(prefix="/api", tags=["officer"])
 
 def _scope(q, model, user: User):
     return q if user.role == "admin" else q.where(model.phc_id == user.phc_id)
+
+
+def _queue_snapshot(db: Session, user: User) -> dict:
+    base = _scope(select(Referral).join(Visit, Visit.id == Referral.visit_id), Referral, user).where(Referral.status == "pending")
+    pending = db.execute(select(func.count()).select_from(base.subquery())).scalar_one()
+    critical = db.execute(
+        _scope(select(func.count(Referral.id)).join(Visit, Visit.id == Referral.visit_id), Referral, user)
+        .where(Referral.status == "pending", Visit.critical.is_(True))
+    ).scalar_one()
+    escalated = db.execute(
+        _scope(select(func.count(Referral.id)), Referral, user)
+        .where(Referral.status == "pending", Referral.escalated_at.is_not(None))
+    ).scalar_one()
+    latest_id = db.execute(
+        _scope(select(func.max(Referral.id)), Referral, user).where(Referral.status == "pending")
+    ).scalar_one() or 0
+    return {"pending": pending, "critical": critical, "escalated": escalated, "latest_id": latest_id}
+
+
+@router.get("/referrals/stream")
+async def referrals_stream(
+    request: Request,
+    once: bool = Query(default=False),
+    user: User = Depends(require("officer", "admin")),
+):
+    """Real-time Server-Sent Events stream of pending referral counts for the officer dashboard."""
+
+    async def gen():
+        last = None
+        idle_ticks = 0
+        while True:
+            if await request.is_disconnected():
+                break
+            with SessionLocal() as s:
+                snap = _queue_snapshot(s, user)
+            if snap != last:
+                last = snap
+                idle_ticks = 0
+                yield f"event: queue\ndata: {json.dumps(snap)}\n\n"
+            else:
+                idle_ticks += 1
+                if idle_ticks >= 5:
+                    idle_ticks = 0
+                    yield ": ping\n\n"
+            if once:
+                break
+            await asyncio.sleep(3)
+
+    return StreamingResponse(
+        gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @router.get("/referrals")
@@ -99,6 +156,62 @@ def stats(user: User = Depends(require("officer", "admin")), db: Session = Depen
         "outcomes": outcomes,
         "consent_withdrawals": withdrawn,
     }
+
+
+@router.get("/stats/phcs")
+def stats_by_phc(user: User = Depends(require("officer", "admin")), db: Session = Depends(get_db)):
+    """Block/District supervisor view comparing caseload, high-risk rate, and SLA performance per PHC."""
+    from datetime import timedelta
+
+    week_ago = utcnow() - timedelta(days=7)
+    phc_q = select(PHC).order_by(PHC.id)
+    if user.role != "admin":
+        phc_q = phc_q.where(PHC.id == user.phc_id)
+    phcs = db.execute(phc_q).scalars().all()
+
+    women_by_phc = dict(db.execute(select(Woman.phc_id, func.count(Woman.id)).group_by(Woman.phc_id)).all())
+    visits_7d = dict(
+        db.execute(
+            select(Woman.phc_id, func.count(Visit.id))
+            .join(Woman, Woman.id == Visit.woman_id)
+            .where(Visit.visit_date >= week_ago)
+            .group_by(Woman.phc_id)
+        ).all()
+    )
+    high_7d = dict(
+        db.execute(
+            select(Woman.phc_id, func.count(Visit.id))
+            .join(Woman, Woman.id == Visit.woman_id)
+            .where(Visit.visit_date >= week_ago, Visit.risk_level == "high")
+            .group_by(Woman.phc_id)
+        ).all()
+    )
+    refs = db.execute(select(Referral)).scalars().all()
+    ref_map: dict[int, list[Referral]] = {}
+    for r in refs:
+        ref_map.setdefault(r.phc_id, []).append(r)
+
+    rows = []
+    for p in phcs:
+        plist = ref_map.get(p.id, [])
+        pend = sum(1 for r in plist if r.status == "pending")
+        esc = sum(1 for r in plist if r.escalated_at is not None)
+        decided = [r for r in plist if r.decided_at is not None]
+        mins = [(r.decided_at - r.created_at).total_seconds() / 60 for r in decided]
+        on_time = sum(1 for r in decided if r.decided_at <= r.due_at)
+        arrived = sum(1 for r in plist if r.outcome in ("arrived", "treated_phc", "referred_fru", "delivered"))
+        rows.append({
+            "phc_id": p.id, "name": p.name, "block": p.block, "district": p.district,
+            "women": women_by_phc.get(p.id, 0),
+            "visits_7d": visits_7d.get(p.id, 0),
+            "high_risk_7d": high_7d.get(p.id, 0),
+            "pending": pend, "escalated_total": esc, "decided": len(decided),
+            "sla_compliance_pct": round((on_time / len(decided)) * 100, 1) if decided else None,
+            "median_minutes_to_decision": round(sorted(mins)[len(mins) // 2], 1) if mins else None,
+            "arrived_or_treated": arrived,
+        })
+    rows.sort(key=lambda r: (-r["escalated_total"], -r["pending"], r["name"]))
+    return rows
 
 
 @router.get("/audit")

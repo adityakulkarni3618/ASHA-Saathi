@@ -36,12 +36,14 @@ Then update `SECRET_KEY=<NEW_KEY>` in `.env` and restart `app` and `worker`.
 
 ## 4. Basic-Phone SMS & IVR Gateway Setup
 - **Outbound SMS:** Register DLT Entity + Template IDs for templates in `backend/app/sms_templates.py`, then set `SMS_PROVIDER=msg91` (or `twilio` / `webhook`).
-- **Inbound SMS:** Point gateway webhook to `POST /api/sms/inbound` with header `X-Webhook-Secret: <SMS_WEBHOOK_SECRET>`.
+- **Inbound SMS:** Point gateway webhook to `POST /api/sms/inbound` with header `X-Webhook-Secret: <SMS_WEBHOOK_SECRET>` (supports ANC and `PNC <DAY>` visits + bilingual `STATUS`).
 - **Inbound IVR:** Point Exotel/Twilio voice webhook to `POST /api/ivr/inbound?format=twiml` with header `X-Webhook-Secret: <SMS_WEBHOOK_SECRET>`.
 - **Optional Server Whisper:** Build with `docker build -f Dockerfile.whisper -t asha-saathi:whisper .` if field phones require server-side speech-to-text via `/api/voice/transcribe`.
+- **Monitoring:** Scrape Prometheus metrics at `GET /metrics` (aggregates only, zero PII).
+- **Shared-Phone Privacy:** Offline IndexedDB records are AES-GCM sealed and support an ASHA-configured 4–6 digit Lock PIN (`5 min` idle auto-lock).
 
 ## 5. DPDP Act 2023 & Clinical Governance Checklist (Before Live Patients)
-- [ ] Medical Officer sign-off on all rules and thresholds in [CLINICAL_SAFETY.md](CLINICAL_SAFETY.md) (`rules-1.1`).
+- [ ] Medical Officer sign-off on all rules and thresholds in [CLINICAL_SAFETY.md](CLINICAL_SAFETY.md) (`rules-1.2`).
 - [ ] Native Marathi & Hindi review of [i18n.js](../frontend/js/i18n.js), [sms_templates.py](../backend/app/sms_templates.py), and [ivr.py](../backend/app/routers/ivr.py).
 - [ ] Data Protection Impact Assessment (DPIA) and Data Processing Agreement (DPA) with the district/state health department.
 - [ ] Periodic audit integrity job verifying `GET /api/audit/verify` returns `{"ok": true}`.

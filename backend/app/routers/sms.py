@@ -24,11 +24,16 @@ from ..services import OpError
 
 router = APIRouter(prefix="/api/sms", tags=["sms"])
 
-HELP = "ASHA Saathi: VISIT <CODE> BP 150/100 HB 8.5 WK 34 SYM headache | STATUS <CODE> | WITHDRAW <CODE>"
+HELP = "ASHA Saathi: VISIT <CODE> [PNC <DAY>] BP 150/100 HB 8.5 WK 34 SYM headache | STATUS <CODE> | WITHDRAW <CODE>"
 LEVEL_TXT = {
     "mr": {"low": "कमी धोका", "watch": "लक्ष ठेवा", "high": "जास्त धोका"},
     "hi": {"low": "कम जोखिम", "watch": "निगरानी", "high": "उच्च जोखिम"},
     "en": {"low": "LOW risk", "watch": "WATCH", "high": "HIGH risk"},
+}
+STATUS_TXT = {
+    "mr": {"Registered": "नोंदणी झाली", "Received": "मिळाले", "Under review": "तपासणी सुरू", "Referred": "पाठवले (रेफर)", "Reviewed": "तपासले – रेफरल नाही"},
+    "hi": {"Registered": "पंजीकृत", "Received": "प्राप्त", "Under review": "जाँच जारी", "Referred": "रेफर किया", "Reviewed": "जाँचा – रेफरल नहीं"},
+    "en": {"Registered": "Registered", "Received": "Received", "Under review": "Under review", "Referred": "Referred", "Reviewed": "Reviewed"},
 }
 ADVICE_TXT = {
     "call_108": {"mr": "त्वरित 108 ला कॉल करा", "hi": "तुरंत 108 कॉल करें", "en": "Call 108 now"},
@@ -48,6 +53,12 @@ def _find_sender(db: Session, phone: str | None) -> User | None:
 def _parse_visit(rest: str) -> dict:
     t = rest.upper()
     op: dict = {}
+    m = re.search(r"\b(?:PNC(?:\s+DAY)?|DAY)\s*(\d{1,2})\b", t)
+    if m:
+        op["visit_type"] = "pnc"
+        op["postpartum_days"] = int(m.group(1))
+    elif re.search(r"\bPNC\b", t):
+        op["visit_type"] = "pnc"
     m = re.search(r"BP\s*(\d{2,3})\s*[/ ]\s*(\d{2,3})", t)
     if m:
         op["bp_sys"], op["bp_dia"] = int(m.group(1)), int(m.group(2))
@@ -78,7 +89,13 @@ def inbound(body: SmsInboundIn, x_webhook_secret: str = Header(default=""), db: 
 
     if cmd == "STATUS":
         w = db.execute(select(Woman).where(Woman.code == code)).scalar_one_or_none()
-        return {"reply": f"{code}: {services.status_label(w)}" if w else f"{code}: not found"}
+        if not w:
+            return {"reply": f"{code}: not found"}
+        st_en = services.status_label(w)
+        lang = w.consent_language if w.consent_language in STATUS_TXT else "en"
+        loc = STATUS_TXT[lang].get(st_en, st_en)
+        label = f"{st_en} / {loc}" if lang in ("mr", "hi") and loc != st_en else st_en
+        return {"reply": f"{code}: {label}"}
 
     asha = _find_sender(db, sender)
 

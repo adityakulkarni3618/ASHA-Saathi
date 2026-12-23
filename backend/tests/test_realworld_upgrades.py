@@ -309,6 +309,89 @@ def test_qr_encoder_and_concurrent_audit_chain(db):
     assert audit.verify_chain(db)["ok"] is True
 
 
+def test_officer_referrals_sse_stream(client, asha, officer):
+    assert client.get("/api/referrals/stream?once=1", headers=asha).status_code == 403
+    sync(client, asha, woman_op(code="SSEQ2345"))
+    sync(client, asha, visit_op("SSEQ2345", bp_sys=165, bp_dia=112, symptoms=["severe_headache"]))
+    r = client.get("/api/referrals/stream?once=1", headers=officer)
+    assert r.status_code == 200
+    assert "text/event-stream" in r.headers["content-type"]
+    assert "event: queue" in r.text and '"critical":' in r.text and '"pending":' in r.text
+
+
+def test_preventive_care_ifa_td_and_birth_doses(client, asha, db):
+    reg = sync(client, asha, woman_op(code="PREV2345"))
+    assert reg[0]["status"] == "ok"
+
+    r1 = sync(client, asha, visit_op("PREV2345", ifa_given=30, td_dose="td1", calcium_given=True))
+    assert r1[0]["status"] == "ok"
+    assert r1[0]["data"]["ifa_given"] == 30 and r1[0]["data"]["td_dose"] == "td1" and r1[0]["data"]["calcium_given"] is True
+
+    r2 = sync(client, asha, visit_op(
+        "PREV2345", visit_type="pnc", postpartum_days=2, weeks=None,
+        ifa_given=30, birth_doses_given=["bcg", "opv0", "hepb"],
+    ))
+    assert r2[0]["status"] == "ok"
+    w_view = client.get("/api/women/PREV2345", headers=asha).json()
+    assert w_view["ifa_tablets"] == 60
+    assert w_view["td_status"] == "td1"
+    assert w_view["birth_doses"] == ["bcg", "hepb", "opv0"]
+
+
+def test_multi_phc_supervisor_stats_and_prometheus_metrics(client, asha, officer, admin):
+    # Admin creates a second PHC and inspects multi-PHC breakdown
+    p2 = client.post("/api/admin/phcs", json={"name": "PHC South", "block": "Baramati", "district": "Pune"}, headers=admin)
+    assert p2.status_code == 201
+    sync(client, asha, woman_op(name="SecretMetricName", code="METR2345"))
+    sync(client, asha, visit_op("METR2345", bp_sys=155, bp_dia=100))
+
+    off_phcs = client.get("/api/stats/phcs", headers=officer).json()
+    assert len(off_phcs) == 1
+    adm_phcs = client.get("/api/stats/phcs", headers=admin).json()
+    assert len(adm_phcs) >= 2 and any(r["name"] == "PHC South" for r in adm_phcs)
+
+    m = client.get("/metrics")
+    assert m.status_code == 200 and "asha_women_total" in m.text and "asha_referrals_pending" in m.text
+    assert "SecretMetricName" not in m.text
+
+
+def test_pnc_sms_ivr_localized_status_and_audio_assets(client, asha):
+    from pathlib import Path
+
+    sync(client, asha, woman_op(phone="9444455555", code="PNCS2345"))
+    hdr = {"X-Webhook-Secret": "hook"}
+
+    # SMS PNC visit with day-4 and heavy postpartum bleeding
+    r_sms = client.post(
+        "/api/sms/inbound",
+        json={"from": "9000000001", "text": "VISIT PNCS2345 PNC 4 BP 118/76 SYM heavy bleeding"},
+        headers=hdr,
+    )
+    assert r_sms.status_code == 200 and "108" in r_sms.json()["reply"]
+
+    # Localized bilingual SMS STATUS reply keeps canonical English AND Marathi label
+    r_st = client.post("/api/sms/inbound", json={"from": "9444455555", "text": "STATUS PNCS2345"}, headers=hdr).json()
+    assert "Under review" in r_st["reply"] and "/" in r_st["reply"]
+
+    # IVR PNC screening via DTMF 8 (heavy postpartum bleeding) and 9 (newborn danger)
+    r_ivr = client.post(
+        "/api/ivr/inbound",
+        json={
+            "from": "9000000001", "action": "screen", "code": "PNCS2345",
+            "visit_type": "pnc", "postpartum_days": 5, "digits": "89", "confirm": "1",
+            "lang": "mr", "call_sid": "CA-PNC-1",
+        },
+        headers=hdr,
+    ).json()
+    assert r_ivr["ok"] is True and r_ivr["risk_level"] == "high" and r_ivr["advice"] == "call_108"
+
+    # Bundled offline WAV cues exist and are non-empty RIFF headers
+    audio_dir = Path(__file__).resolve().parents[2] / "frontend" / "audio"
+    for name in ("low.wav", "watch.wav", "high.wav", "uncertain.wav"):
+        data = (audio_dir / name).read_bytes()
+        assert data[:4] == b"RIFF" and len(data) > 1000
+
+
 
 
 

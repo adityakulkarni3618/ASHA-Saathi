@@ -1,11 +1,82 @@
 // PHC officer / admin views. English only: officers work in English; ASHAs see Marathi/Hindi.
-import { api } from "./api.js";
+import { api, getSession } from "./api.js";
 import { h, clear, riskTile, reasonList, toast, confirmDialog, fmtDateTime, fmtAgo, fmtDate } from "./ui.js";
 import { symptomName } from "./i18n.js";
 
 const timers = [];
-export const stopTimers = () => { while (timers.length) clearInterval(timers.pop()); };
+const cleanups = [];
+export const stopTimers = () => {
+  while (timers.length) clearInterval(timers.pop());
+  while (cleanups.length) { try { cleanups.pop()(); } catch {} }
+};
 const every = (fn, ms) => timers.push(setInterval(fn, ms));
+
+let audioCtx = null;
+function playAlertChime(critical = false) {
+  if (localStorage.getItem("officer_sound") === "off") return;
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return;
+  try {
+    audioCtx ||= new AC();
+    if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
+    const freqs = critical ? [880, 1046.5, 880] : [659.25, 880];
+    freqs.forEach((f, idx) => {
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = critical ? "triangle" : "sine";
+      osc.frequency.value = f;
+      const t0 = audioCtx.currentTime + idx * 0.16;
+      gain.gain.setValueAtTime(0.001, t0);
+      gain.gain.exponentialRampToValueAtTime(0.14, t0 + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.14);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start(t0);
+      osc.stop(t0 + 0.15);
+    });
+  } catch {}
+}
+
+function startQueueStream(onSnapshot, onState) {
+  const s = getSession();
+  if (!s?.token || typeof AbortController === "undefined") return;
+  let active = true;
+  let ctl = null;
+
+  const connect = async () => {
+    while (active) {
+      ctl = new AbortController();
+      try {
+        const res = await fetch("/api/referrals/stream", {
+          headers: { Authorization: "Bearer " + s.token, Accept: "text/event-stream" },
+          signal: ctl.signal,
+        });
+        if (!res.ok || !res.body) throw new Error("stream");
+        onState(true);
+        const reader = res.body.getReader();
+        const dec = new TextDecoder();
+        let buf = "";
+        while (active) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += dec.decode(value, { stream: true });
+          const frames = buf.split("\n\n");
+          buf = frames.pop() || "";
+          for (const frame of frames) {
+            const dataLine = frame.split("\n").find((l) => l.startsWith("data:"));
+            if (!dataLine) continue;
+            try { onSnapshot(JSON.parse(dataLine.slice(5).trim())); } catch {}
+          }
+        }
+      } catch {
+        onState(false);
+      }
+      if (active) await new Promise((r) => setTimeout(r, 4000));
+    }
+  };
+  connect();
+  cleanups.push(() => { active = false; ctl?.abort(); });
+}
 
 const OUTCOME_LABELS = {
   awaiting_arrival: "Awaiting arrival",
@@ -81,8 +152,16 @@ function trendSparkline(v, history) {
 
 function readings(v) {
   const stage = v.visit_type === "pnc" ? ["Postnatal days", v.postpartum_days ?? "–"] : ["Weeks pregnant", v.weeks ?? "–"];
+  const prevParts = [
+    v.ifa_given ? `IFA ${v.ifa_given} tabs` : null,
+    v.calcium_given ? "Calcium" : null,
+    v.td_dose ? v.td_dose.toUpperCase() : null,
+    v.birth_doses_given?.length ? `Newborn: ${v.birth_doses_given.join(", ").toUpperCase()}` : null,
+  ].filter(Boolean);
   const rows = [["Visit type", v.visit_type === "pnc" ? "PNC (Postnatal)" : "ANC (Pregnancy)"], stage, ["Blood pressure", v.bp_sys ? `${v.bp_sys}/${v.bp_dia}` : "not measured"], ["Haemoglobin", v.hb ?? "not measured"],
-    ["Danger signs", v.symptoms.length ? v.symptoms.map((s) => symptomName(s, "en")).join(", ") : "none"], ["Entered via", v.entered_via + (v.assisted ? " (assisted)" : "")], ["Visit", fmtDateTime(v.visit_date)]];
+    ["Danger signs", v.symptoms.length ? v.symptoms.map((s) => symptomName(s, "en")).join(", ") : "none"]];
+  if (prevParts.length) rows.push(["Preventive care", prevParts.join(" · ")]);
+  rows.push(["Entered via", v.entered_via + (v.assisted ? " (assisted)" : "")], ["Visit", fmtDateTime(v.visit_date)]);
   return h("dl", { class: "readings" }, rows.map(([k, val]) => [h("dt", null, k), h("dd", null, String(val))]));
 }
 
@@ -205,15 +284,60 @@ export async function queue(ctx, status = "pending") {
     return b;
   })) : null;
 
+  const liveChip = status === "pending" ? h("span", { class: "chip" }, "Connecting…") : null;
+  let soundOn = localStorage.getItem("officer_sound") !== "off";
+  const soundBtn = status === "pending" ? h("button", {
+    type: "button",
+    class: "btn btn-quiet",
+    onclick: () => {
+      soundOn = !soundOn;
+      localStorage.setItem("officer_sound", soundOn ? "on" : "off");
+      soundBtn.textContent = soundOn ? "🔔 Sound: On" : "🔇 Sound: Off";
+      if (soundOn) playAlertChime(false);
+    },
+  }, soundOn ? "🔔 Sound: On" : "🔇 Sound: Off") : null;
+
   root.append(
     h("div", { class: "row", style: "justify-content:space-between;align-items:center" },
-      h("h1", null, status === "pending" ? "Review queue" : status === "approved" ? "Referred" : "Reviewed, not referred"),
-      status !== "pending" ? h("button", { class: "btn btn-secondary", onclick: () => downloadCsv("/api/admin/export/referrals.csv", "asha-saathi-referrals.csv") }, "Export CSV") : null),
+      h("div", { class: "row", style: "align-items:center;margin:0" },
+        h("h1", null, status === "pending" ? "Review queue" : status === "approved" ? "Referred" : "Reviewed, not referred"),
+        liveChip),
+      status === "pending" ? soundBtn : h("button", { class: "btn btn-secondary", onclick: () => downloadCsv("/api/admin/export/referrals.csv", "asha-saathi-referrals.csv") }, "Export CSV")),
     h("div", { class: "row" }, searchIn, filterRow),
     h("div", { class: "split" }, list, detail),
   );
   await load();
   if (status === "pending") {
+    let prevSnap = {
+      pending: cases.length,
+      critical: cases.filter((c) => c.visit.risk.critical).length,
+      escalated: cases.filter((c) => c.escalated).length,
+      latest_id: cases.reduce((m, c) => Math.max(m, c.id), 0),
+    };
+    startQueueStream(
+      (snap) => {
+        const isNewCritical = snap.critical > prevSnap.critical && snap.latest_id >= prevSnap.latest_id;
+        const isNewCase = snap.latest_id > prevSnap.latest_id || snap.pending > prevSnap.pending;
+        const isNewEsc = snap.escalated > prevSnap.escalated;
+        const changed = JSON.stringify(snap) !== JSON.stringify(prevSnap);
+        prevSnap = snap;
+        if (!changed) return;
+        if (isNewCase || isNewCritical) {
+          playAlertChime(isNewCritical);
+          toast(isNewCritical ? "CRITICAL referral arrived!" : "New case waiting in review queue", isNewCritical ? "err" : "ok");
+        } else if (isNewEsc) {
+          playAlertChime(false);
+          toast("Referral escalated (SLA overdue)", "err");
+        }
+        const keep = detail.querySelector("textarea")?.value;
+        if (!keep) load();
+      },
+      (ok) => {
+        if (!liveChip) return;
+        liveChip.textContent = ok ? "● Live" : "Reconnecting…";
+        liveChip.className = ok ? "chip ok" : "chip chip-due";
+      },
+    );
     every(() => { const keep = detail.querySelector("textarea")?.value; if (!keep) load(); }, 20000);
     every(() => {
       document.querySelectorAll(".sla[data-due]").forEach((el) => {
@@ -275,7 +399,7 @@ export async function auditView() {
 }
 
 export async function stats() {
-  const s = await api("/api/stats");
+  const [s, phcs] = await Promise.all([api("/api/stats"), api("/api/stats/phcs")]);
   const card = (label, value) => h("div", { class: "stat" }, h("strong", null, value ?? "–"), h("span", null, label));
   const l = s.visits_7d_by_level;
   const ch = s.visits_7d_by_channel || {};
@@ -289,7 +413,23 @@ export async function stats() {
       card("Escalated (no reply in time)", s.escalated_total), card("Consent withdrawals", s.consent_withdrawals)),
     h("h2", null, "Visits in the last 7 days"), h("div", { class: "stats" }, card("Low", l.low), card("Watch", l.watch), card("High", l.high)),
     h("h2", null, "Visits by channel (7 days)"), h("div", { class: "stats" }, card("ASHA App", ch.app || 0), card("Voice / Dictation", ch.voice || 0), card("Basic Phone SMS", ch.sms || 0), card("Basic Phone IVR", ch.ivr || 0)),
-    Object.keys(o).length ? [h("h2", null, "Referral outcomes"), h("div", { class: "stats" }, Object.entries(o).map(([k, v]) => card(OUTCOME_LABELS[k] || k, v)))] : null);
+    Object.keys(o).length ? [h("h2", null, "Referral outcomes"), h("div", { class: "stats" }, Object.entries(o).map(([k, v]) => card(OUTCOME_LABELS[k] || k, v)))] : null,
+    phcs.length ? [
+      h("h2", null, "PHC & Block Performance"),
+      h("table", { class: "table" },
+        h("thead", null, h("tr", null, ["PHC", "Block / District", "Women", "Visits (7d)", "High Risk (7d)", "Pending", "Escalated", "SLA %", "Median (min)", "Followed up"].map((x) => h("th", null, x)))),
+        h("tbody", null, phcs.map((p) => h("tr", null,
+          h("td", null, p.name),
+          h("td", null, [p.block, p.district].filter(Boolean).join(" · ") || "–"),
+          h("td", null, p.women),
+          h("td", null, p.visits_7d),
+          h("td", null, p.high_risk_7d),
+          h("td", null, p.pending),
+          h("td", { class: p.escalated_total ? "error" : "" }, p.escalated_total),
+          h("td", null, p.sla_compliance_pct != null ? `${p.sla_compliance_pct}%` : "–"),
+          h("td", null, p.median_minutes_to_decision ?? "–"),
+          h("td", null, p.arrived_or_treated))))),
+    ] : null);
 }
 
 export async function outbox(ctx) {
@@ -409,9 +549,11 @@ export async function simulatorView() {
   const ivrFrom = h("input", { class: "input", value: "9000000001", placeholder: "Caller phone" });
   const ivrAction = h("select", { class: "input" }, ["welcome", "screen", "status", "withdraw"].map((a) => h("option", { value: a }, a)));
   const ivrCode = h("input", { class: "input", placeholder: "Woman 8-char code (e.g. ABCD2345)" });
-  const ivrDigits = h("input", { class: "input", value: "1", placeholder: "DTMF digits (1=bleed, 2=headache/blur/swell, 3=movement, 4=fever)" });
+  const ivrDigits = h("input", { class: "input", value: "1", placeholder: "DTMF (1=bleed, 2=headache, 8=PNC bleed, 9=newborn)" });
   const ivrConfirm = h("select", { class: "input" }, [["", "Read-back first (no confirm)"], ["1", "1 = Confirm & save"]].map(([v, lbl]) => h("option", { value: v }, lbl)));
   const ivrLang = h("select", { class: "input" }, [["mr", "Marathi"], ["hi", "Hindi"], ["en", "English"]].map(([v, lbl]) => h("option", { value: v }, lbl)));
+  const ivrType = h("select", { class: "input" }, [["anc", "ANC (Pregnancy)"], ["pnc", "PNC (Postnatal)"]].map(([v, lbl]) => h("option", { value: v }, lbl)));
+  const ivrPncDays = h("input", { class: "input", type: "number", min: 0, max: 42, placeholder: "PNC day (0–42)" });
   const ivrOut = h("pre", { class: "note mono small", style: "white-space:pre-wrap" }, "Trigger an IVR call step to preview voice prompts / TwiML.");
 
   return h("section", { class: "page wide" },
@@ -423,7 +565,7 @@ export async function simulatorView() {
         h("label", { class: "field" }, h("span", { class: "field-label" }, "From phone"), smsFrom),
         h("label", { class: "field" }, h("span", { class: "field-label" }, "Message"), smsText),
         h("div", { class: "chips" },
-          [["VISIT (High BP)", "VISIT ABCD2345 BP 152/102 HB 8.5 WK 34 SYM headache"], ["STATUS", "STATUS ABCD2345"], ["WITHDRAW", "WITHDRAW ABCD2345"]].map(([lbl, cmd]) =>
+          [["VISIT (High BP)", "VISIT ABCD2345 BP 152/102 HB 8.5 WK 34 SYM headache"], ["VISIT (PNC Day 4)", "VISIT ABCD2345 PNC 4 BP 118/76 HB 10.5"], ["STATUS", "STATUS ABCD2345"], ["WITHDRAW", "WITHDRAW ABCD2345"]].map(([lbl, cmd]) =>
             h("button", { type: "button", class: "chip-toggle", onclick: () => { smsText.value = cmd; } }, lbl))),
         h("button", { class: "btn btn-primary", onclick: async () => {
           try {
@@ -437,12 +579,14 @@ export async function simulatorView() {
         h("div", { class: "row" }, ivrFrom, ivrLang),
         h("div", { class: "row" }, ivrAction, ivrCode),
         h("div", { class: "row" }, ivrDigits, ivrConfirm),
+        h("div", { class: "row" }, ivrType, ivrPncDays),
         h("div", { class: "row" },
           h("button", { class: "btn btn-primary", onclick: async () => {
             try {
               const r = await api("/api/admin/sim/ivr?format=json", { method: "POST", body: {
                 from: ivrFrom.value, action: ivrAction.value, code: ivrCode.value, digits: ivrDigits.value,
-                confirm: ivrConfirm.value, lang: ivrLang.value, call_sid: "SIM-" + Date.now(),
+                confirm: ivrConfirm.value, lang: ivrLang.value, visit_type: ivrType.value,
+                postpartum_days: ivrPncDays.value ? Number(ivrPncDays.value) : null, call_sid: "SIM-" + Date.now(),
               } });
               ivrOut.textContent = JSON.stringify(r, null, 2);
             } catch (e) { ivrOut.textContent = e.message; }
@@ -451,7 +595,8 @@ export async function simulatorView() {
             try {
               const r = await api("/api/admin/sim/ivr?format=twiml", { method: "POST", raw: true, body: {
                 from: ivrFrom.value, action: ivrAction.value, code: ivrCode.value, digits: ivrDigits.value,
-                confirm: ivrConfirm.value, lang: ivrLang.value, call_sid: "SIM-" + Date.now(),
+                confirm: ivrConfirm.value, lang: ivrLang.value, visit_type: ivrType.value,
+                postpartum_days: ivrPncDays.value ? Number(ivrPncDays.value) : null, call_sid: "SIM-" + Date.now(),
               } });
               ivrOut.textContent = await r.text();
             } catch (e) { ivrOut.textContent = e.message; }

@@ -7,13 +7,14 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
-from sqlalchemy import text
+from sqlalchemy import func, select, text
 
 from . import __version__, services
 from .config import DEFAULT_SECRET, DEFAULT_SMS_SECRET, get_settings
 from .db import Base, SessionLocal, engine
+from .models import ConsentRecord, Referral, SmsMessage, Visit, Woman
 from .routers import admin, auth, field, ivr, officer, public, sms
 
 log = logging.getLogger("asha")
@@ -119,6 +120,46 @@ def readyz():
         return {"ok": True, "db": "ready", "version": __version__}
     except Exception:
         return JSONResponse({"ok": False, "db": "unavailable"}, status_code=503)
+
+
+@app.get("/metrics", include_in_schema=False)
+def prometheus_metrics():
+    """De-identified operational Prometheus metrics for Grafana / health-systems monitoring."""
+    with SessionLocal() as db:
+        women = db.execute(select(func.count(Woman.id))).scalar_one()
+        visits_by_level = dict(db.execute(select(Visit.risk_level, func.count(Visit.id)).group_by(Visit.risk_level)).all())
+        pending = db.execute(select(func.count(Referral.id)).where(Referral.status == "pending")).scalar_one()
+        escalated = db.execute(select(func.count(Referral.id)).where(Referral.escalated_at.is_not(None))).scalar_one()
+        outbox_by_status = dict(db.execute(select(SmsMessage.status, func.count(SmsMessage.id)).group_by(SmsMessage.status)).all())
+        withdrawals = db.execute(select(func.count(ConsentRecord.id)).where(ConsentRecord.event == "withdrawn")).scalar_one()
+
+    lines = [
+        "# HELP asha_women_total Active registered women",
+        "# TYPE asha_women_total gauge",
+        f"asha_women_total {women}",
+        "# HELP asha_visits_total Recorded visits by risk level",
+        "# TYPE asha_visits_total counter",
+    ]
+    for lvl in ("low", "watch", "high"):
+        lines.append(f'asha_visits_total{{risk_level="{lvl}"}} {visits_by_level.get(lvl, 0)}')
+    lines += [
+        "# HELP asha_referrals_pending Pending officer referrals",
+        "# TYPE asha_referrals_pending gauge",
+        f"asha_referrals_pending {pending}",
+        "# HELP asha_referrals_escalated_total SLA-escalated referrals",
+        "# TYPE asha_referrals_escalated_total counter",
+        f"asha_referrals_escalated_total {escalated}",
+        "# HELP asha_sms_outbox SMS outbox queue depth by status",
+        "# TYPE asha_sms_outbox gauge",
+    ]
+    for st in ("queued", "sent", "failed"):
+        lines.append(f'asha_sms_outbox{{status="{st}"}} {outbox_by_status.get(st, 0)}')
+    lines += [
+        "# HELP asha_consent_withdrawals_total Total consent withdrawals",
+        "# TYPE asha_consent_withdrawals_total counter",
+        f"asha_consent_withdrawals_total {withdrawals}",
+    ]
+    return PlainTextResponse("\n".join(lines) + "\n", media_type="text/plain; version=0.0.4; charset=utf-8")
 
 
 for r in (auth.router, field.router, officer.router, public.router, sms.router, ivr.router, admin.router):
