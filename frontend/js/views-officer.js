@@ -399,7 +399,7 @@ export async function auditView() {
 }
 
 export async function stats() {
-  const s = await api("/api/stats");
+  const [s, phcs] = await Promise.all([api("/api/stats"), api("/api/stats/phcs")]);
   const card = (label, value) => h("div", { class: "stat" }, h("strong", null, value ?? "–"), h("span", null, label));
   const l = s.visits_7d_by_level;
   const ch = s.visits_7d_by_channel || {};
@@ -413,7 +413,23 @@ export async function stats() {
       card("Escalated (no reply in time)", s.escalated_total), card("Consent withdrawals", s.consent_withdrawals)),
     h("h2", null, "Visits in the last 7 days"), h("div", { class: "stats" }, card("Low", l.low), card("Watch", l.watch), card("High", l.high)),
     h("h2", null, "Visits by channel (7 days)"), h("div", { class: "stats" }, card("ASHA App", ch.app || 0), card("Voice / Dictation", ch.voice || 0), card("Basic Phone SMS", ch.sms || 0), card("Basic Phone IVR", ch.ivr || 0)),
-    Object.keys(o).length ? [h("h2", null, "Referral outcomes"), h("div", { class: "stats" }, Object.entries(o).map(([k, v]) => card(OUTCOME_LABELS[k] || k, v)))] : null);
+    Object.keys(o).length ? [h("h2", null, "Referral outcomes"), h("div", { class: "stats" }, Object.entries(o).map(([k, v]) => card(OUTCOME_LABELS[k] || k, v)))] : null,
+    phcs.length ? [
+      h("h2", null, "PHC & Block Performance"),
+      h("table", { class: "table" },
+        h("thead", null, h("tr", null, ["PHC", "Block / District", "Women", "Visits (7d)", "High Risk (7d)", "Pending", "Escalated", "SLA %", "Median (min)", "Followed up"].map((x) => h("th", null, x)))),
+        h("tbody", null, phcs.map((p) => h("tr", null,
+          h("td", null, p.name),
+          h("td", null, [p.block, p.district].filter(Boolean).join(" · ") || "–"),
+          h("td", null, p.women),
+          h("td", null, p.visits_7d),
+          h("td", null, p.high_risk_7d),
+          h("td", null, p.pending),
+          h("td", { class: p.escalated_total ? "error" : "" }, p.escalated_total),
+          h("td", null, p.sla_compliance_pct != null ? `${p.sla_compliance_pct}%` : "–"),
+          h("td", null, p.median_minutes_to_decision ?? "–"),
+          h("td", null, p.arrived_or_treated))))),
+    ] : null);
 }
 
 export async function outbox(ctx) {

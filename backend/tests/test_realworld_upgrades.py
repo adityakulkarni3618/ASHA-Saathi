@@ -338,6 +338,23 @@ def test_preventive_care_ifa_td_and_birth_doses(client, asha, db):
     assert w_view["birth_doses"] == ["bcg", "hepb", "opv0"]
 
 
+def test_multi_phc_supervisor_stats_and_prometheus_metrics(client, asha, officer, admin):
+    # Admin creates a second PHC and inspects multi-PHC breakdown
+    p2 = client.post("/api/admin/phcs", json={"name": "PHC South", "block": "Baramati", "district": "Pune"}, headers=admin)
+    assert p2.status_code == 201
+    sync(client, asha, woman_op(name="SecretMetricName", code="METR2345"))
+    sync(client, asha, visit_op("METR2345", bp_sys=155, bp_dia=100))
+
+    off_phcs = client.get("/api/stats/phcs", headers=officer).json()
+    assert len(off_phcs) == 1
+    adm_phcs = client.get("/api/stats/phcs", headers=admin).json()
+    assert len(adm_phcs) >= 2 and any(r["name"] == "PHC South" for r in adm_phcs)
+
+    m = client.get("/metrics")
+    assert m.status_code == 200 and "asha_women_total" in m.text and "asha_referrals_pending" in m.text
+    assert "SecretMetricName" not in m.text
+
+
 
 
 

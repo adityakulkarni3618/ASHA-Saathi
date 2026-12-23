@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from .. import audit, services
 from ..db import SessionLocal, get_db, iso, utcnow
 from ..deps import require
-from ..models import AuditLog, ConsentRecord, Referral, SmsMessage, User, Visit, Woman
+from ..models import PHC, AuditLog, ConsentRecord, Referral, SmsMessage, User, Visit, Woman
 from ..schemas import DecisionIn, OutcomeIn
 from ..services import OpError
 
@@ -156,6 +156,62 @@ def stats(user: User = Depends(require("officer", "admin")), db: Session = Depen
         "outcomes": outcomes,
         "consent_withdrawals": withdrawn,
     }
+
+
+@router.get("/stats/phcs")
+def stats_by_phc(user: User = Depends(require("officer", "admin")), db: Session = Depends(get_db)):
+    """Block/District supervisor view comparing caseload, high-risk rate, and SLA performance per PHC."""
+    from datetime import timedelta
+
+    week_ago = utcnow() - timedelta(days=7)
+    phc_q = select(PHC).order_by(PHC.id)
+    if user.role != "admin":
+        phc_q = phc_q.where(PHC.id == user.phc_id)
+    phcs = db.execute(phc_q).scalars().all()
+
+    women_by_phc = dict(db.execute(select(Woman.phc_id, func.count(Woman.id)).group_by(Woman.phc_id)).all())
+    visits_7d = dict(
+        db.execute(
+            select(Woman.phc_id, func.count(Visit.id))
+            .join(Woman, Woman.id == Visit.woman_id)
+            .where(Visit.visit_date >= week_ago)
+            .group_by(Woman.phc_id)
+        ).all()
+    )
+    high_7d = dict(
+        db.execute(
+            select(Woman.phc_id, func.count(Visit.id))
+            .join(Woman, Woman.id == Visit.woman_id)
+            .where(Visit.visit_date >= week_ago, Visit.risk_level == "high")
+            .group_by(Woman.phc_id)
+        ).all()
+    )
+    refs = db.execute(select(Referral)).scalars().all()
+    ref_map: dict[int, list[Referral]] = {}
+    for r in refs:
+        ref_map.setdefault(r.phc_id, []).append(r)
+
+    rows = []
+    for p in phcs:
+        plist = ref_map.get(p.id, [])
+        pend = sum(1 for r in plist if r.status == "pending")
+        esc = sum(1 for r in plist if r.escalated_at is not None)
+        decided = [r for r in plist if r.decided_at is not None]
+        mins = [(r.decided_at - r.created_at).total_seconds() / 60 for r in decided]
+        on_time = sum(1 for r in decided if r.decided_at <= r.due_at)
+        arrived = sum(1 for r in plist if r.outcome in ("arrived", "treated_phc", "referred_fru", "delivered"))
+        rows.append({
+            "phc_id": p.id, "name": p.name, "block": p.block, "district": p.district,
+            "women": women_by_phc.get(p.id, 0),
+            "visits_7d": visits_7d.get(p.id, 0),
+            "high_risk_7d": high_7d.get(p.id, 0),
+            "pending": pend, "escalated_total": esc, "decided": len(decided),
+            "sla_compliance_pct": round((on_time / len(decided)) * 100, 1) if decided else None,
+            "median_minutes_to_decision": round(sorted(mins)[len(mins) // 2], 1) if mins else None,
+            "arrived_or_treated": arrived,
+        })
+    rows.sort(key=lambda r: (-r["escalated_total"], -r["pending"], r["name"]))
+    return rows
 
 
 @router.get("/audit")
