@@ -114,7 +114,6 @@ function nav() {
   return h("nav", { class: "tabs no-print" }, tabs.map(([p, label]) => h("a", { href: "#" + p, class: path === p ? "on" : "" }, label)));
 }
 function paint(body) {
-  O.stopTimers();
   const nodes = [header(), ctx.user ? nav() : null, h("main", { id: "main" }, body), ctx.user?.role === "asha" ? h("div", { class: "bottom-space no-print" }) : null].filter(Boolean);
   clear(root).append(...nodes);
   window.scrollTo(0, 0);
@@ -145,8 +144,8 @@ function loginView() {
       await saveSession(r); ctx.user = r.user;
       if (r.user.role !== "asha") setLang("en");
       if (r.user.role === "asha") { await refreshFromServer(); startSync(); }
-      ctx.go(r.user.role === "asha" ? "/" : "/queue");
-      route();
+      const target = r.user.role === "asha" ? "/" : "/queue";
+      if (location.hash === "#" + target) route(); else ctx.go(target);
     } catch (e) { err.textContent = e.network ? t("voice_offline") : e.status === 429 ? e.message : t("wrong_login"); }
   };
   p.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
@@ -157,7 +156,10 @@ function loginView() {
 }
 
 // ------------------------------------------------------------------------------------- router
+let routeSeq = 0;
 async function route() {
+  const seq = ++routeSeq;
+  O.stopTimers();
   const hash = location.hash.slice(1) || "/";
   const [, seg, arg] = hash.split("/");
   const path = "/" + (seg || "");
@@ -180,10 +182,11 @@ async function route() {
     if (!view) return ctx.go("/");
     paint(h("p", { class: "muted pad" }, t("loading")));
     const body = await view();
-    if ((location.hash.slice(1) || "/").split("/")[1] === (seg || "")) paint(body);
+    if (seq === routeSeq) paint(body);
+    else O.stopTimers();
   } catch (e) {
     console.error(e);
-    paint(h("section", { class: "page" }, h("p", { class: "error" }, e instanceof ApiError && !e.network ? e.message : t("error_generic"))));
+    if (seq === routeSeq) paint(h("section", { class: "page" }, h("p", { class: "error" }, e instanceof ApiError && !e.network ? e.message : t("error_generic"))));
   }
 }
 
