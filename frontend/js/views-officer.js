@@ -80,7 +80,8 @@ function trendSparkline(v, history) {
 }
 
 function readings(v) {
-  const rows = [["Weeks pregnant", v.weeks ?? "–"], ["Blood pressure", v.bp_sys ? `${v.bp_sys}/${v.bp_dia}` : "not measured"], ["Haemoglobin", v.hb ?? "not measured"],
+  const stage = v.visit_type === "pnc" ? ["Postnatal days", v.postpartum_days ?? "–"] : ["Weeks pregnant", v.weeks ?? "–"];
+  const rows = [["Visit type", v.visit_type === "pnc" ? "PNC (Postnatal)" : "ANC (Pregnancy)"], stage, ["Blood pressure", v.bp_sys ? `${v.bp_sys}/${v.bp_dia}` : "not measured"], ["Haemoglobin", v.hb ?? "not measured"],
     ["Danger signs", v.symptoms.length ? v.symptoms.map((s) => symptomName(s, "en")).join(", ") : "none"], ["Entered via", v.entered_via + (v.assisted ? " (assisted)" : "")], ["Visit", fmtDateTime(v.visit_date)]];
   return h("dl", { class: "readings" }, rows.map(([k, val]) => [h("dt", null, k), h("dd", null, String(val))]));
 }

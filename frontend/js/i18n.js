@@ -54,6 +54,11 @@ const S = {
     pub_withdraw_title: "Want to erase your data?", pub_withdraw_hint: "Enter your code and registered 10-digit mobile number to permanently erase your records.",
     pub_withdraw_btn: "Erase my data", pub_withdraw_fail: "Code not found or mobile number did not match.",
     refresh_status: "Refresh status", help_escort: "Help go to PHC", last_recorded: "Previous visit: {t}",
+    visit_type: "Visit type", vt_anc: "Pregnancy (ANC)", vt_pnc: "After delivery (PNC 0–42d)",
+    pnc_days: "Days since delivery (0–42)", pnc_days_short: "{n}d post-delivery",
+    scan_card: "Scan QR Card", scan_hint: "Point the phone camera at her ASHA Saathi QR card.",
+    scan_unsupported: "Camera QR scanning is not supported on this browser. Type the 8-character code instead.",
+    phc_updates: "Recent PHC decisions",
   },
   mr: {
     app_name: "आशा साथी", tagline: "प्रत्येक गरोदर महिलेसाठी तपासणीचा साथी",
@@ -109,6 +114,11 @@ const S = {
     pub_withdraw_title: "तुमची माहिती पुसायची आहे का?", pub_withdraw_hint: "तुमचा कोड आणि नोंदवलेला 10-अंकी मोबाइल नंबर टाकून माहिती कायमची पुसा.",
     pub_withdraw_btn: "माझी माहिती पुसा", pub_withdraw_fail: "कोड सापडला नाही किंवा मोबाइल नंबर जुळला नाही.",
     refresh_status: "स्थिती ताजी करा", help_escort: "PHC ला पाठवा", last_recorded: "मागील भेट: {t}",
+    visit_type: "भेटीचा प्रकार", vt_anc: "गरोदरपण (ANC)", vt_pnc: "प्रसूतीनंतर (PNC 0–42 दिवस)",
+    pnc_days: "प्रसूतीनंतरचे दिवस (0–42)", pnc_days_short: "प्रसूतीनंतर {n} दिवस",
+    scan_card: "QR कार्ड स्कॅन करा", scan_hint: "तिच्या आशा साथी QR कार्डसमोर कॅमेरा धरा.",
+    scan_unsupported: "या ब्राउझरमध्ये कॅमेरा QR स्कॅन उपलब्ध नाही. कृपया 8 अक्षरी कोड टाइप करा.",
+    phc_updates: "PHC चे ताजे निर्णय",
   },
   hi: {
     app_name: "आशा साथी", tagline: "हर गर्भवती महिला के लिए जाँच का साथी",
@@ -164,13 +174,18 @@ const S = {
     pub_withdraw_title: "अपनी जानकारी मिटानी है?", pub_withdraw_hint: "अपना कोड और दर्ज 10-अंकों का मोबाइल नंबर डालकर रिकॉर्ड हमेशा के लिए मिटाएँ।",
     pub_withdraw_btn: "मेरी जानकारी मिटाएँ", pub_withdraw_fail: "कोड नहीं मिला या मोबाइल नंबर मेल नहीं खाया।",
     refresh_status: "स्थिति ताज़ा करें", help_escort: "PHC भेजें", last_recorded: "पिछली विज़िट: {t}",
+    visit_type: "विज़िट का प्रकार", vt_anc: "गर्भावस्था (ANC)", vt_pnc: "प्रसव के बाद (PNC 0–42 दिन)",
+    pnc_days: "प्रसव के बाद के दिन (0–42)", pnc_days_short: "प्रसव बाद {n} दिन",
+    scan_card: "QR कार्ड स्कैन करें", scan_hint: "आशा साथी QR कार्ड के सामने कैमरा रखें।",
+    scan_unsupported: "इस ब्राउज़र में कैमरा QR स्कैन उपलब्ध नहीं है। कृपया 8 अक्षरों का कोड लिखें।",
+    phc_updates: "PHC के ताज़ा फ़ैसले",
   },
 };
 
 const SYMPTOMS = {
-  en: { severe_headache: "Severe headache", blurred_vision: "Blurred vision", vaginal_bleeding: "Vaginal bleeding", convulsions: "Convulsions / fits", unconscious: "Unconscious", swelling: "Swelling of face or hands", fever: "Fever", severe_abdominal_pain: "Severe belly pain", reduced_fetal_movement: "Baby moving less", breathlessness: "Breathlessness", leaking_fluid: "Water leaking", labour_pain: "Labour pains", severe_vomiting: "Severe vomiting" },
-  mr: { severe_headache: "तीव्र डोकेदुखी", blurred_vision: "धूसर दिसणे", vaginal_bleeding: "रक्तस्राव", convulsions: "झटके / आकडी", unconscious: "बेशुद्ध", swelling: "चेहरा/हातांना सूज", fever: "ताप", severe_abdominal_pain: "तीव्र पोटदुखी", reduced_fetal_movement: "बाळ कमी हलते", breathlessness: "धाप लागणे", leaking_fluid: "पाणी जाणे", labour_pain: "प्रसववेदना / कळा", severe_vomiting: "तीव्र उलट्या" },
-  hi: { severe_headache: "तेज़ सिरदर्द", blurred_vision: "धुंधला दिखना", vaginal_bleeding: "रक्तस्राव", convulsions: "झटके / दौरे", unconscious: "बेहोश", swelling: "चेहरे/हाथों में सूजन", fever: "बुखार", severe_abdominal_pain: "तेज़ पेट दर्द", reduced_fetal_movement: "बच्चा कम हिल रहा", breathlessness: "सांस फूलना", leaking_fluid: "पानी निकलना", labour_pain: "प्रसव पीड़ा", severe_vomiting: "तेज़ उल्टी" },
+  en: { severe_headache: "Severe headache", blurred_vision: "Blurred vision", vaginal_bleeding: "Vaginal bleeding", convulsions: "Convulsions / fits", unconscious: "Unconscious", swelling: "Swelling of face or hands", fever: "Fever", severe_abdominal_pain: "Severe belly pain", reduced_fetal_movement: "Baby moving less", breathlessness: "Breathlessness", leaking_fluid: "Water leaking", labour_pain: "Labour pains", severe_vomiting: "Severe vomiting", heavy_postpartum_bleeding: "Heavy bleeding after delivery", high_fever_chills: "High fever with chills", foul_discharge: "Foul-smelling discharge", newborn_danger: "Newborn not feeding / breathing fast" },
+  mr: { severe_headache: "तीव्र डोकेदुखी", blurred_vision: "धूसर दिसणे", vaginal_bleeding: "रक्तस्राव", convulsions: "झटके / आकडी", unconscious: "बेशुद्ध", swelling: "चेहरा/हातांना सूज", fever: "ताप", severe_abdominal_pain: "तीव्र पोटदुखी", reduced_fetal_movement: "बाळ कमी हलते", breathlessness: "धाप लागणे", leaking_fluid: "पाणी जाणे", labour_pain: "प्रसववेदना / कळा", severe_vomiting: "तीव्र उलट्या", heavy_postpartum_bleeding: "प्रसूतीनंतर जास्त रक्तस्राव", high_fever_chills: "थंडी वाजून जास्त ताप", foul_discharge: "दुर्गंधीयुक्त स्त्राव", newborn_danger: "बाळ दूध पीत नाही / धाप" },
+  hi: { severe_headache: "तेज़ सिरदर्द", blurred_vision: "धुंधला दिखना", vaginal_bleeding: "रक्तस्राव", convulsions: "झटके / दौरे", unconscious: "बेहोश", swelling: "चेहरे/हाथों में सूजन", fever: "बुखार", severe_abdominal_pain: "तेज़ पेट दर्द", reduced_fetal_movement: "बच्चा कम हिल रहा", breathlessness: "सांस फूलना", leaking_fluid: "पानी निकलना", labour_pain: "प्रसव पीड़ा", severe_vomiting: "तेज़ उल्टी", heavy_postpartum_bleeding: "प्रसव के बाद ज़्यादा रक्तस्राव", high_fever_chills: "ठंड लगकर तेज़ बुखार", foul_discharge: "बदबूदार स्राव", newborn_danger: "नवजात दूध नहीं पी रहा / साँस तेज़" },
 };
 
 // reason code -> sentence. {placeholders} come from the engine's params.
@@ -178,19 +193,19 @@ const REASONS = {
   en: { bp_severe: "Very high blood pressure ({sys}/{dia})", bp_high: "High blood pressure ({sys}/{dia})", bp_shock: "Dangerously low blood pressure / shock ({sys}/{dia})", bp_borderline: "Blood pressure is borderline ({sys}/{dia})", bp_low: "Low blood pressure ({sys}/{dia})",
     hb_severe: "Severe anaemia (Hb {hb})", hb_moderate: "Moderate anaemia (Hb {hb})", hb_mild: "Mild anaemia (Hb {hb})", age_young: "Under 18 years", age_older: "35 years or older", post_term: "{weeks} weeks: past due date",
     preterm_labour: "Labour pains before 37 weeks", labour_signs: "Labour pains", preeclampsia_pattern: "High BP with headache, blurred vision or swelling (possible pre-eclampsia)",
-    bp_incomplete: "Only one BP number was entered", bp_implausible: "BP {sys}/{dia} looks like a mistake", hb_implausible: "Hb {hb} looks like a mistake", age_implausible: "Age looks like a mistake", weeks_implausible: "Weeks pregnant looks like a mistake",
+    bp_incomplete: "Only one BP number was entered", bp_implausible: "BP {sys}/{dia} looks like a mistake", hb_implausible: "Hb {hb} looks like a mistake", age_implausible: "Age looks like a mistake", weeks_implausible: "Weeks pregnant looks like a mistake", pnc_days_implausible: "Post-delivery days look like a mistake",
     bp_missing: "BP was not measured", voice_unconfirmed: "Spoken values were not confirmed", model_flag: "Second-opinion model asked for a doctor's look",
     trend_bp_jump: "BP rose sharply since last visit ({prev_sys}/{prev_dia} → {sys}/{dia})", trend_hb_drop: "Haemoglobin dropped sharply ({prev_hb} → {hb})", high_risk_history: "Previous pregnancy complication noted" },
   mr: { bp_severe: "रक्तदाब खूप जास्त ({sys}/{dia})", bp_high: "रक्तदाब जास्त ({sys}/{dia})", bp_shock: "रक्तदाब धोकादायकरीत्या कमी ({sys}/{dia})", bp_borderline: "रक्तदाब सीमारेषेवर ({sys}/{dia})", bp_low: "रक्तदाब कमी ({sys}/{dia})",
     hb_severe: "तीव्र रक्तक्षय (Hb {hb})", hb_moderate: "मध्यम रक्तक्षय (Hb {hb})", hb_mild: "सौम्य रक्तक्षय (Hb {hb})", age_young: "18 वर्षांपेक्षा कमी वय", age_older: "35 वर्षे किंवा जास्त वय", post_term: "{weeks} आठवडे: तारीख उलटून गेली",
     preterm_labour: "37 आठवड्यांपूर्वी प्रसववेदना", labour_signs: "प्रसववेदना", preeclampsia_pattern: "जास्त BP सोबत डोकेदुखी, धूसर दिसणे किंवा सूज (प्रीक्लॅम्पसियाची शक्यता)",
-    bp_incomplete: "BP चा एकच आकडा भरला", bp_implausible: "BP {sys}/{dia} चुकीचा वाटतो", hb_implausible: "Hb {hb} चुकीचा वाटतो", age_implausible: "वय चुकीचे वाटते", weeks_implausible: "आठवडे चुकीचे वाटतात",
+    bp_incomplete: "BP चा एकच आकडा भरला", bp_implausible: "BP {sys}/{dia} चुकीचा वाटतो", hb_implausible: "Hb {hb} चुकीचा वाटतो", age_implausible: "वय चुकीचे वाटते", weeks_implausible: "आठवडे चुकीचे वाटतात", pnc_days_implausible: "प्रसूतीनंतरचे दिवस चुकीचे वाटतात",
     bp_missing: "BP मोजला नाही", voice_unconfirmed: "बोललेले आकडे पक्के केले नाहीत", model_flag: "दुसऱ्या तपासणीने डॉक्टरांना दाखवायला सांगितले",
     trend_bp_jump: "मागील भेटीपेक्षा BP झपाट्याने वाढला ({prev_sys}/{prev_dia} → {sys}/{dia})", trend_hb_drop: "हिमोग्लोबिन झपाट्याने घटले ({prev_hb} → {hb})", high_risk_history: "मागील गर्भधारणेतील गुंतागुंत नोंदवली आहे" },
   hi: { bp_severe: "रक्तचाप बहुत ज़्यादा ({sys}/{dia})", bp_high: "रक्तचाप ज़्यादा ({sys}/{dia})", bp_shock: "रक्तचाप ख़तरनाक रूप से कम ({sys}/{dia})", bp_borderline: "रक्तचाप सीमा पर ({sys}/{dia})", bp_low: "रक्तचाप कम ({sys}/{dia})",
     hb_severe: "गंभीर खून की कमी (Hb {hb})", hb_moderate: "मध्यम खून की कमी (Hb {hb})", hb_mild: "हल्की खून की कमी (Hb {hb})", age_young: "18 वर्ष से कम उम्र", age_older: "35 वर्ष या ज़्यादा उम्र", post_term: "{weeks} सप्ताह: तारीख़ निकल गई",
     preterm_labour: "37 सप्ताह से पहले प्रसव पीड़ा", labour_signs: "प्रसव पीड़ा", preeclampsia_pattern: "ज़्यादा BP के साथ सिरदर्द, धुंधला दिखना या सूजन (प्रीक्लेम्पसिया की आशंका)",
-    bp_incomplete: "BP की सिर्फ़ एक संख्या भरी", bp_implausible: "BP {sys}/{dia} गलत लगता है", hb_implausible: "Hb {hb} गलत लगता है", age_implausible: "उम्र गलत लगती है", weeks_implausible: "सप्ताह गलत लगते हैं",
+    bp_incomplete: "BP की सिर्फ़ एक संख्या भरी", bp_implausible: "BP {sys}/{dia} गलत लगता है", hb_implausible: "Hb {hb} गलत लगता है", age_implausible: "उम्र गलत लगती है", weeks_implausible: "सप्ताह गलत लगते हैं", pnc_days_implausible: "प्रसव बाद के दिन गलत लगते हैं",
     bp_missing: "BP नहीं नापा", voice_unconfirmed: "बोली गई संख्याएँ पक्की नहीं की गईं", model_flag: "दूसरी जाँच ने डॉक्टर को दिखाने को कहा",
     trend_bp_jump: "पिछली विज़िट से BP तेज़ी से बढ़ा ({prev_sys}/{prev_dia} → {sys}/{dia})", trend_hb_drop: "हीमोग्लोबिन तेज़ी से गिरा ({prev_hb} → {hb})", high_risk_history: "पिछले गर्भ की जटिलता दर्ज है" },
 };
