@@ -152,8 +152,16 @@ function trendSparkline(v, history) {
 
 function readings(v) {
   const stage = v.visit_type === "pnc" ? ["Postnatal days", v.postpartum_days ?? "–"] : ["Weeks pregnant", v.weeks ?? "–"];
+  const prevParts = [
+    v.ifa_given ? `IFA ${v.ifa_given} tabs` : null,
+    v.calcium_given ? "Calcium" : null,
+    v.td_dose ? v.td_dose.toUpperCase() : null,
+    v.birth_doses_given?.length ? `Newborn: ${v.birth_doses_given.join(", ").toUpperCase()}` : null,
+  ].filter(Boolean);
   const rows = [["Visit type", v.visit_type === "pnc" ? "PNC (Postnatal)" : "ANC (Pregnancy)"], stage, ["Blood pressure", v.bp_sys ? `${v.bp_sys}/${v.bp_dia}` : "not measured"], ["Haemoglobin", v.hb ?? "not measured"],
-    ["Danger signs", v.symptoms.length ? v.symptoms.map((s) => symptomName(s, "en")).join(", ") : "none"], ["Entered via", v.entered_via + (v.assisted ? " (assisted)" : "")], ["Visit", fmtDateTime(v.visit_date)]];
+    ["Danger signs", v.symptoms.length ? v.symptoms.map((s) => symptomName(s, "en")).join(", ") : "none"]];
+  if (prevParts.length) rows.push(["Preventive care", prevParts.join(" · ")]);
+  rows.push(["Entered via", v.entered_via + (v.assisted ? " (assisted)" : "")], ["Visit", fmtDateTime(v.visit_date)]);
   return h("dl", { class: "readings" }, rows.map(([k, val]) => [h("dt", null, k), h("dd", null, String(val))]));
 }
 

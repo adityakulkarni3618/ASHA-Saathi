@@ -59,6 +59,11 @@ const S = {
     scan_card: "Scan QR Card", scan_hint: "Point the phone camera at her ASHA Saathi QR card.",
     scan_unsupported: "Camera QR scanning is not supported on this browser. Type the 8-character code instead.",
     phc_updates: "Recent PHC decisions",
+    prev_title: "Preventive care (IFA / Td / Birth doses)", ifa_given: "IFA tablets given today", ifa_hint: "e.g. 30 tablets",
+    calcium_given: "Calcium tablets given today", td_dose: "Td / TT injection given",
+    td_none: "None today", td_td1: "Td-1", td_td2: "Td-2", td_booster: "Td Booster",
+    birth_doses: "Newborn birth doses given", dose_bcg: "BCG", dose_opv0: "OPV-0", dose_hepb: "HepB-0",
+    ifa_total: "IFA: {n} tabs", td_chip: "Td: {v}", birth_chip: "Birth doses: {v}",
   },
   mr: {
     app_name: "आशा साथी", tagline: "प्रत्येक गरोदर महिलेसाठी तपासणीचा साथी",
@@ -119,6 +124,11 @@ const S = {
     scan_card: "QR कार्ड स्कॅन करा", scan_hint: "तिच्या आशा साथी QR कार्डसमोर कॅमेरा धरा.",
     scan_unsupported: "या ब्राउझरमध्ये कॅमेरा QR स्कॅन उपलब्ध नाही. कृपया 8 अक्षरी कोड टाइप करा.",
     phc_updates: "PHC चे ताजे निर्णय",
+    prev_title: "प्रतिबंधात्मक सेवा (लोह गोळ्या / Td / लसीकरण)", ifa_given: "आज दिलेल्या IFA (लोह) गोळ्या", ifa_hint: "उदा. 30 गोळ्या",
+    calcium_given: "आज कॅल्शियम गोळ्या दिल्या", td_dose: "आज दिलेली Td / TT लस",
+    td_none: "आज नाही", td_td1: "Td-1", td_td2: "Td-2", td_booster: "Td बूस्टर",
+    birth_doses: "नवजात बाळाचे जन्म डोस", dose_bcg: "BCG", dose_opv0: "OPV-0", dose_hepb: "HepB-0",
+    ifa_total: "IFA: {n} गोळ्या", td_chip: "Td: {v}", birth_chip: "जन्म लस: {v}",
   },
   hi: {
     app_name: "आशा साथी", tagline: "हर गर्भवती महिला के लिए जाँच का साथी",
@@ -179,6 +189,11 @@ const S = {
     scan_card: "QR कार्ड स्कैन करें", scan_hint: "आशा साथी QR कार्ड के सामने कैमरा रखें।",
     scan_unsupported: "इस ब्राउज़र में कैमरा QR स्कैन उपलब्ध नहीं है। कृपया 8 अक्षरों का कोड लिखें।",
     phc_updates: "PHC के ताज़ा फ़ैसले",
+    prev_title: "बचाव देखभाल (आयरन गोली / Td / जन्म टीके)", ifa_given: "आज दी गई IFA (आयरन) गोलियाँ", ifa_hint: "जैसे 30 गोलियाँ",
+    calcium_given: "आज कैल्शियम गोलियाँ दी गईं", td_dose: "आज दिया गया Td / TT टीका",
+    td_none: "आज नहीं", td_td1: "Td-1", td_td2: "Td-2", td_booster: "Td बूस्टर",
+    birth_doses: "नवजात शिशु के जन्म टीके", dose_bcg: "BCG", dose_opv0: "OPV-0", dose_hepb: "HepB-0",
+    ifa_total: "IFA: {n} गोलियाँ", td_chip: "Td: {v}", birth_chip: "जन्म टीके: {v}",
   },
 };
 

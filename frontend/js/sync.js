@@ -55,11 +55,20 @@ export async function recordVisit(code, v) {
   const now = new Date().toISOString();
   const visit_type = v.visit_type === "pnc" ? "pnc" : "anc";
   const postpartum_days = v.postpartum_days ?? null;
+  const ifa_given = v.ifa_given ?? null;
+  const td_dose = v.td_dose || null;
+  const calcium_given = !!v.calcium_given;
+  const birth_doses_given = v.birth_doses_given || [];
   const risk = assess({ age: woman.age, weeks: v.weeks, bp_sys: v.bp_sys, bp_dia: v.bp_dia, hb: v.hb, symptoms: v.symptoms, entered_via: v.entered_via, readback_confirmed: v.readback_confirmed, visit_type, postpartum_days });
   const op = { op: "create_visit", client_uuid: uuid(), woman_code: code, visit_date: now, captured_at: now, visit_type, postpartum_days, weeks: v.weeks ?? null, bp_sys: v.bp_sys ?? null, bp_dia: v.bp_dia ?? null,
-    hb: v.hb ?? null, symptoms: v.symptoms || [], entered_via: v.entered_via || "app", readback_confirmed: v.readback_confirmed ?? true, assisted: !!v.assisted };
-  const local = { client_uuid: op.client_uuid, visit_date: now, visit_type, postpartum_days, weeks: op.weeks, bp_sys: op.bp_sys, bp_dia: op.bp_dia, hb: op.hb, symptoms: op.symptoms, risk, referral: null, state: "queued" };
+    hb: v.hb ?? null, symptoms: v.symptoms || [], ifa_given, td_dose, calcium_given, birth_doses_given,
+    entered_via: v.entered_via || "app", readback_confirmed: v.readback_confirmed ?? true, assisted: !!v.assisted };
+  const local = { client_uuid: op.client_uuid, visit_date: now, visit_type, postpartum_days, weeks: op.weeks, bp_sys: op.bp_sys, bp_dia: op.bp_dia, hb: op.hb, symptoms: op.symptoms,
+    ifa_given, td_dose, calcium_given, birth_doses_given, risk, referral: null, state: "queued" };
   woman.visits = [local, ...woman.visits];
+  if (ifa_given) woman.ifa_tablets = (woman.ifa_tablets || 0) + ifa_given;
+  if (td_dose) woman.td_status = td_dose;
+  if (birth_doses_given.length) woman.birth_doses = [...new Set([...(woman.birth_doses || []), ...birth_doses_given])].sort();
   woman.last_level = risk.level; woman.last_uncertain = risk.uncertain; woman.last_visit_at = now;
   woman.next_visit_due = nextVisitDue(now, risk.level, risk.uncertain, op.weeks, visit_type, postpartum_days);
   woman.overdue_days = null;

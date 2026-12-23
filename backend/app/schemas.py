@@ -32,6 +32,8 @@ class WomanOp(BaseModel):
     abha_ref: str | None = Field(default=None, max_length=40)
     gravida: int | None = Field(default=None, ge=1, le=20)
     high_risk_history: bool = False
+    td_status: Literal["none", "td1", "td2", "booster"] | None = None
+    ifa_tablets: int | None = Field(default=None, ge=0, le=500)
     consent: ConsentIn
 
 
@@ -48,6 +50,10 @@ class VisitOp(BaseModel):
     bp_dia: int | None = None
     hb: float | None = None
     symptoms: list[str] = Field(default_factory=list, max_length=20)
+    ifa_given: int | None = Field(default=None, ge=0, le=360)
+    td_dose: Literal["td1", "td2", "booster"] | None = None
+    calcium_given: bool = False
+    birth_doses_given: list[Literal["bcg", "opv0", "hepb"]] = Field(default_factory=list, max_length=5)
     entered_via: Literal["app", "voice", "sms", "ivr"] = "app"
     readback_confirmed: bool = True
     assisted: bool = False

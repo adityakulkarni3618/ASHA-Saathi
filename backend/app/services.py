@@ -86,6 +86,8 @@ def visit_view(v: Visit) -> dict:
         "id": v.id, "client_uuid": v.client_uuid, "visit_date": iso(v.visit_date),
         "visit_type": v.visit_type, "postpartum_days": v.postpartum_days, "weeks": v.weeks,
         "bp_sys": v.bp_sys, "bp_dia": v.bp_dia, "hb": v.hb, "symptoms": v.symptoms,
+        "ifa_given": v.ifa_given, "td_dose": v.td_dose, "calcium_given": bool(v.calcium_given),
+        "birth_doses_given": v.birth_doses_given or [],
         "entered_via": v.entered_via, "assisted": v.assisted,
         "risk": {"level": v.risk_level, "score": v.risk_score, "confidence": v.confidence, "uncertain": v.uncertain,
                  "critical": v.critical, "advice": v.advice, "reasons": v.reasons, "version": v.engine_version},
@@ -107,6 +109,7 @@ def woman_view(w: Woman, with_visits: bool = False) -> dict:
         "village": w.village.name if w.village else None, "village_id": w.village_id, "has_phone": bool(w.phone_enc),
         "consent_at": iso(w.consent_at), "consent_language": w.consent_language, "assisted": w.assisted,
         "gravida": w.gravida, "high_risk_history": w.high_risk_history,
+        "td_status": w.td_status, "ifa_tablets": w.ifa_tablets or 0, "birth_doses": w.birth_doses or [],
         "last_visit_at": iso(w.last_visit_at), "last_level": w.last_level, "last_uncertain": w.last_uncertain,
         "next_visit_due": iso(w.next_visit_due), "delivery_date": iso(w.delivery_date), "overdue_days": overdue_days,
         "status": status_label(w),
@@ -202,12 +205,15 @@ def create_woman(db: Session, actor: User, op: dict) -> tuple[Woman, bool]:
     method = consent.get("method") if consent.get("method") in ("spoken", "assisted") else "spoken"
     lang = consent.get("language") if consent.get("language") in ("mr", "hi", "en") else "mr"
     gravida = op.get("gravida") if isinstance(op.get("gravida"), int) and 1 <= op["gravida"] <= 20 else None
+    td_status = op.get("td_status") if op.get("td_status") in ("none", "td1", "td2", "booster") else None
+    ifa_tabs = op.get("ifa_tablets") if isinstance(op.get("ifa_tablets"), int) and 0 <= op["ifa_tablets"] <= 500 else 0
     w = Woman(
         client_uuid=op["client_uuid"], code=code, asha_id=actor.id, phc_id=actor.phc_id, village_id=village_id,
         display_name=name, age=age, phone_enc=encrypt(phone), phone_hash=subject_hash(phone) if phone else None,
         abha_ref=(op.get("abha_ref") or None), consent_at=_parse_dt(consent.get("given_at"), utcnow()),
         consent_method=method, consent_language=lang, assisted=method == "assisted",
         gravida=gravida, high_risk_history=bool(op.get("high_risk_history", False)),
+        td_status=td_status, ifa_tablets=ifa_tabs, birth_doses=[],
     )
     db.add(w)
     db.flush()
@@ -311,16 +317,31 @@ def record_visit(db: Session, actor: User, op: dict) -> tuple[Visit, bool]:
     if woman.high_risk_history:
         a.reasons.append({"code": "high_risk_history", "points": 0, "severity": "info", "params": {}})
 
+    ifa_given = _int(op.get("ifa_given"))
+    if ifa_given is not None:
+        ifa_given = max(0, min(ifa_given, 360))
+    td_dose = op.get("td_dose") if op.get("td_dose") in ("td1", "td2", "booster") else None
+    calcium_given = bool(op.get("calcium_given", False))
+    birth_doses_given = sorted({d for d in (op.get("birth_doses_given") or []) if d in ("bcg", "opv0", "hepb")})
+
     v = Visit(
         client_uuid=op["client_uuid"], woman_id=woman.id, asha_id=actor.id, visit_date=visit_date, captured_at=captured,
         visit_type=visit_type, postpartum_days=postpartum_days,
         weeks=weeks, bp_sys=sys_, bp_dia=dia, hb=hb, symptoms=sorted(set(symptoms)), entered_via=via,
-        readback_confirmed=readback, assisted=bool(op.get("assisted")), risk_level=a.level, risk_score=a.score,
+        readback_confirmed=readback, assisted=bool(op.get("assisted")),
+        ifa_given=ifa_given, td_dose=td_dose, calcium_given=calcium_given, birth_doses_given=birth_doses_given,
+        risk_level=a.level, risk_score=a.score,
         confidence=a.confidence, uncertain=a.uncertain, critical=a.critical, reasons=a.reasons, advice=a.advice,
         engine_version=a.version + ("+model" if prob is not None else ""),
     )
     db.add(v)
     db.flush()
+    if ifa_given:
+        woman.ifa_tablets = (woman.ifa_tablets or 0) + ifa_given
+    if td_dose:
+        woman.td_status = td_dose
+    if birth_doses_given:
+        woman.birth_doses = sorted(set(woman.birth_doses or []) | set(birth_doses_given))
     if visit_type == "pnc" and woman.delivery_date is None:
         woman.delivery_date = visit_date - timedelta(days=postpartum_days or 0)
     if woman.last_visit_at is None or visit_date >= woman.last_visit_at:

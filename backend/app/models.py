@@ -62,6 +62,9 @@ class Woman(Base):
     delivery_date: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     gravida: Mapped[int | None] = mapped_column(Integer, nullable=True)
     high_risk_history: Mapped[bool] = mapped_column(Boolean, default=False)
+    td_status: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    ifa_tablets: Mapped[int] = mapped_column(Integer, default=0)
+    birth_doses: Mapped[list | None] = mapped_column(JSON, default=list)
 
     visits: Mapped[list["Visit"]] = relationship(
         back_populates="woman", cascade="all, delete-orphan", order_by="Visit.visit_date.desc()"
@@ -89,6 +92,10 @@ class Visit(Base):
     entered_via: Mapped[str] = mapped_column(String(10), default="app")  # app | voice | sms | ivr
     readback_confirmed: Mapped[bool] = mapped_column(Boolean, default=True)
     assisted: Mapped[bool] = mapped_column(Boolean, default=False)
+    ifa_given: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    td_dose: Mapped[str | None] = mapped_column(String(12), nullable=True)
+    calcium_given: Mapped[bool] = mapped_column(Boolean, default=False)
+    birth_doses_given: Mapped[list | None] = mapped_column(JSON, default=list)
 
     risk_level: Mapped[str] = mapped_column(String(10))
     risk_score: Mapped[int] = mapped_column(Integer)

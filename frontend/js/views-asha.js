@@ -119,6 +119,9 @@ export async function womanDetail(ctx, code) {
         h("span", { class: "chip" }, statusLabel(w)),
         eddIso ? h("span", { class: "chip" }, t("edd_est", { d: fmtDate(eddIso) })) : null,
         w.next_visit_due ? h("span", { class: "chip" }, t("next_visit_on", { d: fmtDate(w.next_visit_due) })) : null,
+        w.td_status && w.td_status !== "none" ? h("span", { class: "chip" }, t("td_chip", { v: t("td_" + w.td_status) })) : null,
+        w.ifa_tablets ? h("span", { class: "chip" }, t("ifa_total", { n: w.ifa_tablets })) : null,
+        w.birth_doses?.length ? h("span", { class: "chip" }, t("birth_chip", { v: w.birth_doses.map((d) => t("dose_" + d)).join(", ") })) : null,
         ref?.external_ref ? h("span", { class: "chip" }, t("referral_pass", { ref: ref.external_ref })) : null,
         ref?.outcome ? h("span", { class: "chip" }, t("outcome_" + ref.outcome)) : null)),
     ref?.decision_note ? h("p", { class: "note" }, ref.decision_note) : null,
@@ -326,6 +329,18 @@ export async function visitForm(ctx, preset) {
   } });
   const ancWrap = h("div", null, field(t("lmp_date"), lmp, t("lmp_hint")), field(t("weeks"), weeks));
   const pncWrap = h("div", { hidden: true }, field(t("pnc_days"), pncDays));
+  const ifaIn = num("ifa_given", 0, 360);
+  const tdSel = h("select", { class: "input", name: "td_dose" },
+    [["", "td_none"], ["td1", "td_td1"], ["td2", "td_td2"], ["booster", "td_booster"]].map(([k, lbl]) => h("option", { value: k }, t(lbl))));
+  let calcGiven = false;
+  const birthChosen = new Set();
+  const birthWrap = h("div", { hidden: true },
+    h("span", { class: "field-label" }, t("birth_doses")),
+    h("div", { class: "chips" }, ["bcg", "opv0", "hepb"].map((d) =>
+      h("button", { type: "button", class: "chip-toggle", "aria-pressed": "false", onclick: (e) => {
+        birthChosen.has(d) ? birthChosen.delete(d) : birthChosen.add(d);
+        e.currentTarget.setAttribute("aria-pressed", birthChosen.has(d));
+      } }, t("dose_" + d)))));
   let visitType = "anc";
   const typeSeg = h("div", { class: "seg", role: "group" }, [["anc", "vt_anc"], ["pnc", "vt_pnc"]].map(([k, lbl]) => {
     const b = h("button", { type: "button", class: "seg-btn" + (visitType === k ? " on" : ""), onclick: () => {
@@ -334,6 +349,7 @@ export async function visitForm(ctx, preset) {
       b.classList.add("on");
       ancWrap.hidden = k !== "anc";
       pncWrap.hidden = k !== "pnc";
+      birthWrap.hidden = k !== "pnc";
     } }, t(lbl));
     return b;
   }));
@@ -359,6 +375,12 @@ export async function visitForm(ctx, preset) {
     h("fieldset", { class: "fieldset" }, h("legend", null, t("bp")), h("div", { class: "pair" }, field(t("sys"), sys), h("span", { class: "slash" }, "/"), field(t("dia"), dia)), h("span", { class: "hint" }, t("bp_guide"))),
     field(t("hb"), hb, t("hb_hint")),
     h("fieldset", { class: "fieldset" }, h("legend", null, t("symptoms")), chips),
+    h("details", { class: "fieldset" },
+      h("summary", { style: "font-weight:700;cursor:pointer" }, t("prev_title")),
+      field(t("ifa_given"), ifaIn, t("ifa_hint")),
+      h("label", { class: "choice" }, h("input", { type: "checkbox", onchange: (e) => (calcGiven = e.target.checked) }), t("calcium_given")),
+      field(t("td_dose"), tdSel),
+      birthWrap),
     h("label", { class: "choice" }, h("input", { type: "checkbox", onchange: (e) => (assisted = e.target.checked) }), t("assisted_visit")),
     err,
     h("button", { class: "btn btn-primary btn-xl", onclick: async (e) => {
@@ -369,9 +391,11 @@ export async function visitForm(ctx, preset) {
         weeks: visitType === "anc" ? val(weeks) : null,
         postpartum_days: visitType === "pnc" ? val(pncDays) : null,
         bp_sys: val(sys), bp_dia: val(dia), hb: val(hb),
+        ifa_given: val(ifaIn), calcium_given: calcGiven, td_dose: tdSel.value || null,
+        birth_doses_given: visitType === "pnc" ? [...birthChosen] : [],
       };
       if ((v.bp_sys === null) !== (v.bp_dia === null)) { err.textContent = t("v_bp"); return; }
-      if (!inRange(v.weeks, 1, 45) || !inRange(v.postpartum_days, 0, 42) || !inRange(v.bp_sys, 50, 300) || !inRange(v.bp_dia, 30, 200) || !inRange(v.hb, 3, 18) || (v.bp_sys !== null && v.bp_dia >= v.bp_sys)) { err.textContent = t("v_range"); return; }
+      if (!inRange(v.weeks, 1, 45) || !inRange(v.postpartum_days, 0, 42) || !inRange(v.bp_sys, 50, 300) || !inRange(v.bp_dia, 30, 200) || !inRange(v.hb, 3, 18) || !inRange(v.ifa_given, 0, 360) || (v.bp_sys !== null && v.bp_dia >= v.bp_sys)) { err.textContent = t("v_range"); return; }
       e.currentTarget.disabled = true;
       const { op, risk } = await recordVisit(sel.value, { ...v, symptoms: [...chosen], entered_via: via, readback_confirmed: true, assisted });
       ctx.lastResult = { code: sel.value, id: op.client_uuid, risk };

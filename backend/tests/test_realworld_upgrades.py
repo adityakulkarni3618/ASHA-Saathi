@@ -319,6 +319,25 @@ def test_officer_referrals_sse_stream(client, asha, officer):
     assert "event: queue" in r.text and '"critical":' in r.text and '"pending":' in r.text
 
 
+def test_preventive_care_ifa_td_and_birth_doses(client, asha, db):
+    reg = sync(client, asha, woman_op(code="PREV2345"))
+    assert reg[0]["status"] == "ok"
+
+    r1 = sync(client, asha, visit_op("PREV2345", ifa_given=30, td_dose="td1", calcium_given=True))
+    assert r1[0]["status"] == "ok"
+    assert r1[0]["data"]["ifa_given"] == 30 and r1[0]["data"]["td_dose"] == "td1" and r1[0]["data"]["calcium_given"] is True
+
+    r2 = sync(client, asha, visit_op(
+        "PREV2345", visit_type="pnc", postpartum_days=2, weeks=None,
+        ifa_given=30, birth_doses_given=["bcg", "opv0", "hepb"],
+    ))
+    assert r2[0]["status"] == "ok"
+    w_view = client.get("/api/women/PREV2345", headers=asha).json()
+    assert w_view["ifa_tablets"] == 60
+    assert w_view["td_status"] == "td1"
+    assert w_view["birth_doses"] == ["bcg", "hepb", "opv0"]
+
+
 
 
 
