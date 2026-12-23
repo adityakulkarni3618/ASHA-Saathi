@@ -5,13 +5,14 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .. import nlu, services
+from .. import audit, nlu, services
 from ..db import get_db
 from ..deps import require
 from ..integrations import abdm
 from ..models import User, Village, Woman
 from ..risk import ALL_SYMPTOMS
-from ..schemas import SyncIn, VoiceParseIn
+from ..schemas import AmbulanceTapIn, SyncIn, VoiceParseIn
+from ..security import subject_hash
 from ..services import OpError
 
 router = APIRouter(prefix="/api", tags=["field"])
@@ -127,3 +128,15 @@ async def voice_transcribe(lang: str = "mr", audio: UploadFile = File(...), user
 @router.get("/integrations/abdm/lookup")
 def abdm_lookup(abha: str, user: User = Depends(require("asha"))):
     return abdm.lookup(abha)
+
+
+@router.post("/events/108")
+def log_108_tap(body: AmbulanceTapIn, user: User = Depends(require("asha")), db: Session = Depends(get_db)):
+    try:
+        w = services.find_woman(db, user, body.woman_code)
+    except OpError as e:
+        raise HTTPException(e.status, e.message)
+    h = subject_hash(w.code)
+    audit.log(db, user, "ambulance_call_tapped", "visit", h, {"visit_uuid": body.visit_uuid or ""})
+    db.commit()
+    return {"logged": True}
