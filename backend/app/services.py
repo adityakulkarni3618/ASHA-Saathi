@@ -83,7 +83,8 @@ def status_label(woman: Woman) -> str:
 def visit_view(v: Visit) -> dict:
     ref = v.referral
     return {
-        "id": v.id, "client_uuid": v.client_uuid, "visit_date": iso(v.visit_date), "weeks": v.weeks,
+        "id": v.id, "client_uuid": v.client_uuid, "visit_date": iso(v.visit_date),
+        "visit_type": v.visit_type, "postpartum_days": v.postpartum_days, "weeks": v.weeks,
         "bp_sys": v.bp_sys, "bp_dia": v.bp_dia, "hb": v.hb, "symptoms": v.symptoms,
         "entered_via": v.entered_via, "assisted": v.assisted,
         "risk": {"level": v.risk_level, "score": v.risk_score, "confidence": v.confidence, "uncertain": v.uncertain,
@@ -107,7 +108,7 @@ def woman_view(w: Woman, with_visits: bool = False) -> dict:
         "consent_at": iso(w.consent_at), "consent_language": w.consent_language, "assisted": w.assisted,
         "gravida": w.gravida, "high_risk_history": w.high_risk_history,
         "last_visit_at": iso(w.last_visit_at), "last_level": w.last_level, "last_uncertain": w.last_uncertain,
-        "next_visit_due": iso(w.next_visit_due), "overdue_days": overdue_days,
+        "next_visit_due": iso(w.next_visit_due), "delivery_date": iso(w.delivery_date), "overdue_days": overdue_days,
         "status": status_label(w),
     }
     if with_visits:
@@ -243,9 +244,11 @@ def withdraw_consent(db: Session, actor: User | None, woman: Woman, via: str) ->
 
 
 # ----------------------------------------------------------------------------------------- visits
-def _next_visit_due(visit_date: datetime, level: str, uncertain: bool, weeks: int | None) -> datetime:
+def _next_visit_due(visit_date: datetime, level: str, uncertain: bool, weeks: int | None, visit_type: str = "anc", postpartum_days: int | None = None) -> datetime:
     if level == "high" or uncertain:
         days = 1
+    elif visit_type == "pnc":
+        days = 3 if (postpartum_days is not None and postpartum_days <= 7) else 7
     elif level == "watch" or (weeks is not None and weeks >= 36):
         days = 7
     elif weeks is not None and weeks >= 28:
@@ -276,9 +279,15 @@ def record_visit(db: Session, actor: User, op: dict) -> tuple[Visit, bool]:
         return int(x) if isinstance(x, (int, float)) and not isinstance(x, bool) else None
 
     weeks, sys_, dia = _int(op.get("weeks")), _int(op.get("bp_sys")), _int(op.get("bp_dia"))
+    visit_type = "pnc" if op.get("visit_type") == "pnc" else "anc"
+    postpartum_days = _int(op.get("postpartum_days"))
     hb = float(op["hb"]) if isinstance(op.get("hb"), (int, float)) and not isinstance(op.get("hb"), bool) else None
 
-    a = assess(woman.age, weeks, sys_, dia, hb, symptoms, entered_via=via, readback_confirmed=readback)
+    a = assess(
+        woman.age, weeks, sys_, dia, hb, symptoms,
+        entered_via=via, readback_confirmed=readback,
+        visit_type=visit_type, postpartum_days=postpartum_days,
+    )
     prob = ml_assist.probability(woman.age, weeks, sys_, dia, hb, symptoms)
     if prob is not None and prob >= 0.5 and a.level == "low":
         # the model may only raise concern: send to a human, never downgrade a rule result
@@ -304,6 +313,7 @@ def record_visit(db: Session, actor: User, op: dict) -> tuple[Visit, bool]:
 
     v = Visit(
         client_uuid=op["client_uuid"], woman_id=woman.id, asha_id=actor.id, visit_date=visit_date, captured_at=captured,
+        visit_type=visit_type, postpartum_days=postpartum_days,
         weeks=weeks, bp_sys=sys_, bp_dia=dia, hb=hb, symptoms=sorted(set(symptoms)), entered_via=via,
         readback_confirmed=readback, assisted=bool(op.get("assisted")), risk_level=a.level, risk_score=a.score,
         confidence=a.confidence, uncertain=a.uncertain, critical=a.critical, reasons=a.reasons, advice=a.advice,
@@ -311,9 +321,11 @@ def record_visit(db: Session, actor: User, op: dict) -> tuple[Visit, bool]:
     )
     db.add(v)
     db.flush()
+    if visit_type == "pnc" and woman.delivery_date is None:
+        woman.delivery_date = visit_date - timedelta(days=postpartum_days or 0)
     if woman.last_visit_at is None or visit_date >= woman.last_visit_at:
         woman.last_visit_at, woman.last_level, woman.last_uncertain = visit_date, a.level, a.uncertain
-        woman.next_visit_due = _next_visit_due(visit_date, a.level, a.uncertain, weeks)
+        woman.next_visit_due = _next_visit_due(visit_date, a.level, a.uncertain, weeks, visit_type, postpartum_days)
 
     h = subject_hash(woman.code)
     audit.log(db, actor, "visit_recorded", "visit", h,

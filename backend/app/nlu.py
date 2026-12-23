@@ -25,6 +25,10 @@ LEXICON: dict[str, list[str]] = {
     "leaking_fluid": ["पाणी जात", "पाणी गळत", "पानी निकल", "पानी रिस", "water broke", "leaking fluid", "water leaking"],
     "labour_pain": ["कळा", "प्रसव", "labour pain", "labor pain", "contractions"],
     "severe_vomiting": ["उलट्या", "उल्टी", "vomiting"],
+    "heavy_postpartum_bleeding": ["प्रसूतीनंतर रक्तस्राव", "प्रसव के बाद रक्तस्राव", "जास्त रक्तस्राव", "heavy bleeding", "postpartum bleeding"],
+    "high_fever_chills": ["थंडी वाजून ताप", "थंडी ताप", "ठंड लगकर बुखार", "high fever", "chills"],
+    "foul_discharge": ["दुर्गंधीयुक्त स्त्राव", "बदबूदार स्राव", "foul discharge", "bad smell discharge"],
+    "newborn_danger": ["बाळ दूध पीत नाही", "बाळाला धाप", "बच्चा दूध नहीं", "बच्चे को सांस", "newborn not feeding", "baby not breathing"],
 }
 _SELF_NEGATIVE = {"बाळ हलत नाही", "हालचाल जाणवत नाही", "बच्चा हिल नहीं", "baby not moving"}
 _NEG_AFTER = re.compile(r"^\s*(?:नाही|नाहीत|नसून|नहीं|नही|nahi|nahin|not|no)(?=\s|$|[,.;])")
@@ -43,17 +47,23 @@ SYMPTOM_LABELS = {
            "convulsions": "convulsions", "unconscious": "unconscious", "swelling": "swelling of face/hands", "fever": "fever",
            "severe_abdominal_pain": "severe abdominal pain", "reduced_fetal_movement": "baby moving less",
            "breathlessness": "breathlessness", "leaking_fluid": "leaking fluid", "labour_pain": "labour pain",
-           "severe_vomiting": "severe vomiting"},
+           "severe_vomiting": "severe vomiting", "heavy_postpartum_bleeding": "heavy bleeding after delivery",
+           "high_fever_chills": "high fever with chills", "foul_discharge": "foul-smelling discharge",
+           "newborn_danger": "newborn danger sign"},
     "mr": {"severe_headache": "तीव्र डोकेदुखी", "blurred_vision": "धूसर दिसणे", "vaginal_bleeding": "रक्तस्राव",
            "convulsions": "झटके/आकडी", "unconscious": "बेशुद्ध", "swelling": "चेहरा/हातांना सूज", "fever": "ताप",
            "severe_abdominal_pain": "तीव्र पोटदुखी", "reduced_fetal_movement": "बाळाची हालचाल कमी",
            "breathlessness": "धाप लागणे", "leaking_fluid": "पाणी जाणे", "labour_pain": "प्रसववेदना/कळा",
-           "severe_vomiting": "तीव्र उलट्या"},
+           "severe_vomiting": "तीव्र उलट्या", "heavy_postpartum_bleeding": "प्रसूतीनंतर जास्त रक्तस्राव",
+           "high_fever_chills": "थंडी वाजून जास्त ताप", "foul_discharge": "दुर्गंधीयुक्त स्त्राव",
+           "newborn_danger": "नवजात बाळाचे धोक्याचे लक्षण"},
     "hi": {"severe_headache": "तेज़ सिरदर्द", "blurred_vision": "धुंधला दिखना", "vaginal_bleeding": "रक्तस्राव",
            "convulsions": "झटके/दौरे", "unconscious": "बेहोश", "swelling": "चेहरे/हाथों में सूजन", "fever": "बुखार",
            "severe_abdominal_pain": "तेज़ पेट दर्द", "reduced_fetal_movement": "बच्चे की हरकत कम",
            "breathlessness": "सांस फूलना", "leaking_fluid": "पानी निकलना", "labour_pain": "प्रसव पीड़ा",
-           "severe_vomiting": "तेज़ उल्टी"},
+           "severe_vomiting": "तेज़ उल्टी", "heavy_postpartum_bleeding": "प्रसव के बाद ज़्यादा रक्तस्राव",
+           "high_fever_chills": "ठंड लगकर तेज़ बुखार", "foul_discharge": "बदबूदार स्राव",
+           "newborn_danger": "नवजात शिशु में ख़तरे का संकेत"},
 }
 
 

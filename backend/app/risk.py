@@ -1,23 +1,26 @@
-"""Transparent, rule-based maternal risk screening.
+"""Transparent, rule-based maternal & postnatal risk screening.
 
 Every rule is listed here, produces a coded reason, and is mirrored line-for-line in
 frontend/js/risk.js so an ASHA gets the same provisional answer with no network. A parity test
 (tests/test_risk_parity.py) runs both implementations on the same inputs.
 
 The thresholds follow the danger signs and high-risk criteria used in MoHFW's Pradhan Mantri
-Surakshit Matritva Abhiyan (PMSMA) and ASHA training material. They are a screening aid, not a
-diagnosis, and must be reviewed by the programme's medical officer before any real-world use
-(see docs/CLINICAL_SAFETY.md). Confidence and "uncertain" exist so the system escalates to a
-human instead of guessing.
+Surakshit Matritva Abhiyan (PMSMA), Home-Based Newborn/Postnatal Care (HBNC/PNC), and ASHA
+training material. They are a screening aid, not a diagnosis, and must be reviewed by the
+programme's medical officer before any real-world use (see docs/CLINICAL_SAFETY.md).
 """
 from dataclasses import dataclass, field
 
-ENGINE_VERSION = "rules-1.1"
+ENGINE_VERSION = "rules-1.2"
 
-CRITICAL_SYMPTOMS = {"convulsions", "vaginal_bleeding", "unconscious"}
+CRITICAL_SYMPTOMS = {
+    "convulsions", "vaginal_bleeding", "unconscious",
+    "heavy_postpartum_bleeding", "newborn_danger",
+}
 DANGER_SYMPTOMS = {
     "severe_headache", "blurred_vision", "severe_abdominal_pain",
     "reduced_fetal_movement", "leaking_fluid", "breathlessness",
+    "high_fever_chills", "foul_discharge",
 }
 MILD_SYMPTOMS = {"swelling": 15, "fever": 20, "severe_vomiting": 15}
 ALL_SYMPTOMS = sorted(CRITICAL_SYMPTOMS | DANGER_SYMPTOMS | set(MILD_SYMPTOMS) | {"labour_pain"})
@@ -52,8 +55,11 @@ def assess(
     symptoms: list[str] | None,
     entered_via: str = "app",
     readback_confirmed: bool = True,
+    visit_type: str = "anc",
+    postpartum_days: int | None = None,
 ) -> Assessment:
     symptoms = {s for s in (symptoms or []) if s in ALL_SYMPTOMS}
+    vtype = "pnc" if visit_type == "pnc" else "anc"
     a = Assessment()
     score = 0
     force_high = False
@@ -82,10 +88,16 @@ def assess(
     if age is None or not (10 <= age <= 60):
         suspect = True
         a.reasons.append({"code": "age_implausible", "points": 0, "severity": "info", "params": {"age": age}})
-    if weeks is not None and not (1 <= weeks <= 45):
-        suspect = True
-        a.reasons.append({"code": "weeks_implausible", "points": 0, "severity": "info", "params": {"weeks": weeks}})
-        weeks = None
+    if vtype == "anc":
+        if weeks is not None and not (1 <= weeks <= 45):
+            suspect = True
+            a.reasons.append({"code": "weeks_implausible", "points": 0, "severity": "info", "params": {"weeks": weeks}})
+            weeks = None
+    else:
+        if postpartum_days is not None and not (0 <= postpartum_days <= 42):
+            suspect = True
+            a.reasons.append({"code": "pnc_days_implausible", "points": 0, "severity": "info", "params": {"days": postpartum_days}})
+            postpartum_days = None
 
     # ---- blood pressure -----------------------------------------------------------------------
     bp_high = False
@@ -124,7 +136,7 @@ def assess(
             add("age_young", 20, "watch", age=age)
         elif age >= 35:
             add("age_older", 15, "watch", age=age)
-    if weeks is not None and weeks >= 42:
+    if vtype == "anc" and weeks is not None and weeks >= 42:
         add("post_term", 20, "watch", weeks=weeks)
 
     # ---- symptoms -----------------------------------------------------------------------------
@@ -155,7 +167,9 @@ def assess(
         a.reasons.append({"code": "bp_missing", "points": 0, "severity": "info", "params": {}})
     if bp_sys is None and bp_dia is None and hb is None:
         conf -= 15  # a visit with no measurements at all gives us almost nothing to judge
-    if weeks is None:
+    if vtype == "anc" and weeks is None:
+        conf -= 10
+    if vtype == "pnc" and postpartum_days is None:
         conf -= 10
     if entered_via == "voice" and not readback_confirmed:
         conf -= 40
