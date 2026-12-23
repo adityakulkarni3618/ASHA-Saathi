@@ -11,6 +11,7 @@ Interactive docs at `/docs` (OpenAPI). Summary:
 | `POST /api/voice/parse` | ASHA | dictation → fields + read-back text |
 | `POST /api/voice/transcribe` | ASHA | optional server Whisper |
 | `GET /api/integrations/abdm/lookup` | ASHA | ABDM lookup (mock or sandbox) |
+| `POST /api/events/108` | ASHA | log tap on one-tap Call 108 button in audit trail |
 | `GET /api/referrals?status=` · `POST /api/referrals/{id}/decision` | officer/admin | review queue; approve or reject |
 | `POST /api/referrals/{id}/outcome` | ASHA/officer/admin | close the referral loop (`arrived`, `treated_phc`, `referred_fru`, `delivered`, `lost_to_followup`) |
 | `GET /api/watchlist` · `/api/stats` | officer/admin | follow-up list; programme numbers |
