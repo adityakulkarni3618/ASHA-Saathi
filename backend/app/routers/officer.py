@@ -1,9 +1,13 @@
-from fastapi import APIRouter, Depends, HTTPException
+import asyncio
+import json
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import StreamingResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .. import audit, services
-from ..db import get_db, iso, utcnow
+from ..db import SessionLocal, get_db, iso, utcnow
 from ..deps import require
 from ..models import AuditLog, ConsentRecord, Referral, SmsMessage, User, Visit, Woman
 from ..schemas import DecisionIn, OutcomeIn
@@ -14,6 +18,59 @@ router = APIRouter(prefix="/api", tags=["officer"])
 
 def _scope(q, model, user: User):
     return q if user.role == "admin" else q.where(model.phc_id == user.phc_id)
+
+
+def _queue_snapshot(db: Session, user: User) -> dict:
+    base = _scope(select(Referral).join(Visit, Visit.id == Referral.visit_id), Referral, user).where(Referral.status == "pending")
+    pending = db.execute(select(func.count()).select_from(base.subquery())).scalar_one()
+    critical = db.execute(
+        _scope(select(func.count(Referral.id)).join(Visit, Visit.id == Referral.visit_id), Referral, user)
+        .where(Referral.status == "pending", Visit.critical.is_(True))
+    ).scalar_one()
+    escalated = db.execute(
+        _scope(select(func.count(Referral.id)), Referral, user)
+        .where(Referral.status == "pending", Referral.escalated_at.is_not(None))
+    ).scalar_one()
+    latest_id = db.execute(
+        _scope(select(func.max(Referral.id)), Referral, user).where(Referral.status == "pending")
+    ).scalar_one() or 0
+    return {"pending": pending, "critical": critical, "escalated": escalated, "latest_id": latest_id}
+
+
+@router.get("/referrals/stream")
+async def referrals_stream(
+    request: Request,
+    once: bool = Query(default=False),
+    user: User = Depends(require("officer", "admin")),
+):
+    """Real-time Server-Sent Events stream of pending referral counts for the officer dashboard."""
+
+    async def gen():
+        last = None
+        idle_ticks = 0
+        while True:
+            if await request.is_disconnected():
+                break
+            with SessionLocal() as s:
+                snap = _queue_snapshot(s, user)
+            if snap != last:
+                last = snap
+                idle_ticks = 0
+                yield f"event: queue\ndata: {json.dumps(snap)}\n\n"
+            else:
+                idle_ticks += 1
+                if idle_ticks >= 5:
+                    idle_ticks = 0
+                    yield ": ping\n\n"
+            if once:
+                break
+            await asyncio.sleep(3)
+
+    return StreamingResponse(
+        gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @router.get("/referrals")

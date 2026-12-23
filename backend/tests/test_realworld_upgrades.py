@@ -309,6 +309,16 @@ def test_qr_encoder_and_concurrent_audit_chain(db):
     assert audit.verify_chain(db)["ok"] is True
 
 
+def test_officer_referrals_sse_stream(client, asha, officer):
+    assert client.get("/api/referrals/stream?once=1", headers=asha).status_code == 403
+    sync(client, asha, woman_op(code="SSEQ2345"))
+    sync(client, asha, visit_op("SSEQ2345", bp_sys=165, bp_dia=112, symptoms=["severe_headache"]))
+    r = client.get("/api/referrals/stream?once=1", headers=officer)
+    assert r.status_code == 200
+    assert "text/event-stream" in r.headers["content-type"]
+    assert "event: queue" in r.text and '"critical":' in r.text and '"pending":' in r.text
+
+
 
 
 

@@ -1,11 +1,82 @@
 // PHC officer / admin views. English only: officers work in English; ASHAs see Marathi/Hindi.
-import { api } from "./api.js";
+import { api, getSession } from "./api.js";
 import { h, clear, riskTile, reasonList, toast, confirmDialog, fmtDateTime, fmtAgo, fmtDate } from "./ui.js";
 import { symptomName } from "./i18n.js";
 
 const timers = [];
-export const stopTimers = () => { while (timers.length) clearInterval(timers.pop()); };
+const cleanups = [];
+export const stopTimers = () => {
+  while (timers.length) clearInterval(timers.pop());
+  while (cleanups.length) { try { cleanups.pop()(); } catch {} }
+};
 const every = (fn, ms) => timers.push(setInterval(fn, ms));
+
+let audioCtx = null;
+function playAlertChime(critical = false) {
+  if (localStorage.getItem("officer_sound") === "off") return;
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return;
+  try {
+    audioCtx ||= new AC();
+    if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
+    const freqs = critical ? [880, 1046.5, 880] : [659.25, 880];
+    freqs.forEach((f, idx) => {
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = critical ? "triangle" : "sine";
+      osc.frequency.value = f;
+      const t0 = audioCtx.currentTime + idx * 0.16;
+      gain.gain.setValueAtTime(0.001, t0);
+      gain.gain.exponentialRampToValueAtTime(0.14, t0 + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.14);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start(t0);
+      osc.stop(t0 + 0.15);
+    });
+  } catch {}
+}
+
+function startQueueStream(onSnapshot, onState) {
+  const s = getSession();
+  if (!s?.token || typeof AbortController === "undefined") return;
+  let active = true;
+  let ctl = null;
+
+  const connect = async () => {
+    while (active) {
+      ctl = new AbortController();
+      try {
+        const res = await fetch("/api/referrals/stream", {
+          headers: { Authorization: "Bearer " + s.token, Accept: "text/event-stream" },
+          signal: ctl.signal,
+        });
+        if (!res.ok || !res.body) throw new Error("stream");
+        onState(true);
+        const reader = res.body.getReader();
+        const dec = new TextDecoder();
+        let buf = "";
+        while (active) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += dec.decode(value, { stream: true });
+          const frames = buf.split("\n\n");
+          buf = frames.pop() || "";
+          for (const frame of frames) {
+            const dataLine = frame.split("\n").find((l) => l.startsWith("data:"));
+            if (!dataLine) continue;
+            try { onSnapshot(JSON.parse(dataLine.slice(5).trim())); } catch {}
+          }
+        }
+      } catch {
+        onState(false);
+      }
+      if (active) await new Promise((r) => setTimeout(r, 4000));
+    }
+  };
+  connect();
+  cleanups.push(() => { active = false; ctl?.abort(); });
+}
 
 const OUTCOME_LABELS = {
   awaiting_arrival: "Awaiting arrival",
@@ -205,15 +276,60 @@ export async function queue(ctx, status = "pending") {
     return b;
   })) : null;
 
+  const liveChip = status === "pending" ? h("span", { class: "chip" }, "Connecting…") : null;
+  let soundOn = localStorage.getItem("officer_sound") !== "off";
+  const soundBtn = status === "pending" ? h("button", {
+    type: "button",
+    class: "btn btn-quiet",
+    onclick: () => {
+      soundOn = !soundOn;
+      localStorage.setItem("officer_sound", soundOn ? "on" : "off");
+      soundBtn.textContent = soundOn ? "🔔 Sound: On" : "🔇 Sound: Off";
+      if (soundOn) playAlertChime(false);
+    },
+  }, soundOn ? "🔔 Sound: On" : "🔇 Sound: Off") : null;
+
   root.append(
     h("div", { class: "row", style: "justify-content:space-between;align-items:center" },
-      h("h1", null, status === "pending" ? "Review queue" : status === "approved" ? "Referred" : "Reviewed, not referred"),
-      status !== "pending" ? h("button", { class: "btn btn-secondary", onclick: () => downloadCsv("/api/admin/export/referrals.csv", "asha-saathi-referrals.csv") }, "Export CSV") : null),
+      h("div", { class: "row", style: "align-items:center;margin:0" },
+        h("h1", null, status === "pending" ? "Review queue" : status === "approved" ? "Referred" : "Reviewed, not referred"),
+        liveChip),
+      status === "pending" ? soundBtn : h("button", { class: "btn btn-secondary", onclick: () => downloadCsv("/api/admin/export/referrals.csv", "asha-saathi-referrals.csv") }, "Export CSV")),
     h("div", { class: "row" }, searchIn, filterRow),
     h("div", { class: "split" }, list, detail),
   );
   await load();
   if (status === "pending") {
+    let prevSnap = {
+      pending: cases.length,
+      critical: cases.filter((c) => c.visit.risk.critical).length,
+      escalated: cases.filter((c) => c.escalated).length,
+      latest_id: cases.reduce((m, c) => Math.max(m, c.id), 0),
+    };
+    startQueueStream(
+      (snap) => {
+        const isNewCritical = snap.critical > prevSnap.critical && snap.latest_id >= prevSnap.latest_id;
+        const isNewCase = snap.latest_id > prevSnap.latest_id || snap.pending > prevSnap.pending;
+        const isNewEsc = snap.escalated > prevSnap.escalated;
+        const changed = JSON.stringify(snap) !== JSON.stringify(prevSnap);
+        prevSnap = snap;
+        if (!changed) return;
+        if (isNewCase || isNewCritical) {
+          playAlertChime(isNewCritical);
+          toast(isNewCritical ? "CRITICAL referral arrived!" : "New case waiting in review queue", isNewCritical ? "err" : "ok");
+        } else if (isNewEsc) {
+          playAlertChime(false);
+          toast("Referral escalated (SLA overdue)", "err");
+        }
+        const keep = detail.querySelector("textarea")?.value;
+        if (!keep) load();
+      },
+      (ok) => {
+        if (!liveChip) return;
+        liveChip.textContent = ok ? "● Live" : "Reconnecting…";
+        liveChip.className = ok ? "chip ok" : "chip chip-due";
+      },
+    );
     every(() => { const keep = detail.querySelector("textarea")?.value; if (!keep) load(); }, 20000);
     every(() => {
       document.querySelectorAll(".sla[data-due]").forEach((el) => {
