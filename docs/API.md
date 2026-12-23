@@ -12,21 +12,21 @@ Interactive docs at `/docs` (OpenAPI). Summary:
 | `POST /api/voice/transcribe` | ASHA | optional server Whisper |
 | `GET /api/integrations/abdm/lookup` | ASHA | ABDM lookup (mock or sandbox) |
 | `POST /api/events/108` | ASHA | log tap on one-tap Call 108 button in audit trail |
-| `GET /api/referrals?status=` · `POST /api/referrals/{id}/decision` | officer/admin | review queue; approve or reject |
+| `GET /api/referrals?status=` · `GET /api/referrals/stream` · `POST /api/referrals/{id}/decision` | officer/admin | review queue; real-time SSE alert stream; approve or reject |
 | `POST /api/referrals/{id}/outcome` | ASHA/officer/admin | close the referral loop (`arrived`, `treated_phc`, `referred_fru`, `delivered`, `lost_to_followup`) |
-| `GET /api/watchlist` · `/api/stats` | officer/admin | follow-up list; programme numbers |
+| `GET /api/watchlist` · `/api/stats` · `/api/stats/phcs` | officer/admin | follow-up list; programme numbers; per-PHC/block supervisor breakdown |
 | `GET /api/audit` · `/api/audit/verify` | officer/admin | audit trail; chain check |
 | `GET /api/outbox` · `POST /api/sla/run` | admin | SMS outbox; run escalation now |
 | `GET/POST /api/admin/users`, `/villages`, `/phcs` | admin | manage ASHAs, officers, and villages |
 | `GET /api/admin/export/referrals.csv`, `/audit.csv` | officer/admin | de-identified CSV exports |
 | `GET /api/public/status/{code}` | anyone | one status word |
 | `POST /api/public/withdraw` | anyone (code + registered mobile) | self-service data erasure |
-| `POST /api/sms/inbound` | SMS gateway (secret header) | `VISIT` / `STATUS` / `WITHDRAW` |
+| `POST /api/sms/inbound` | SMS gateway (secret header) | `VISIT` (ANC + `PNC <DAY>`) / `STATUS` (bilingual) / `WITHDRAW` |
 | `POST /api/ivr/inbound` | IVR gateway (secret header) | voice DTMF screening (`json` or `twiml` XML) |
 | `POST /api/admin/phcs`, `PATCH /api/admin/phcs/{id}` | admin | create/update PHCs and block coordinator alert numbers |
 | `POST /api/admin/outbox/retry` | admin | requeue and dispatch failed SMS messages |
 | `POST /api/admin/sim/sms`, `/sim/ivr` | admin | interactive SMS & IVR demo/training simulator |
-| `GET /healthz` · `GET /readyz` | ops | liveness; DB readiness |
+| `GET /healthz` · `GET /readyz` · `GET /metrics` | ops | liveness; DB readiness; de-identified Prometheus metrics |
 
 `create_woman` example:
 ```json

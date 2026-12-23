@@ -1,0 +1,206 @@
+"""End-to-end Playwright browser verification across ASHA, Officer, and Admin journeys."""
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+BACKEND = str(Path(__file__).resolve().parents[1])
+TMP = tempfile.mkdtemp()
+DB_PATH = os.path.join(TMP, "e2e.db")
+PORT = "8767"
+BASE = f"http://127.0.0.1:{PORT}"
+ENV = {
+    **os.environ,
+    "DATABASE_URL": f"sqlite:///{DB_PATH}",
+    "SEED_ON_START": "true",
+    "RUN_BACKGROUND_WORKER": "false",
+    "SECRET_KEY": "e2e-secret-key-that-is-long-enough-123456",
+}
+
+
+def main():
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", PORT],
+        cwd=BACKEND,
+        env=ENV,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.STDOUT,
+    )
+    try:
+        for _ in range(40):
+            try:
+                with urllib.request.urlopen(f"{BASE}/readyz", timeout=1) as r:
+                    if r.status == 200:
+                        break
+            except Exception:
+                time.sleep(0.25)
+        else:
+            raise RuntimeError("Server did not become ready")
+
+        with sync_playwright() as p:
+            browser = p.chromium.launch()
+
+            # 1. ASHA flow: Consent registration + offline voice dictation + PIN encryption + offline sync + PNC/preventive
+            ctx_asha = browser.new_context()
+            page = ctx_asha.new_page()
+            page.goto(f"{BASE}/", wait_until="networkidle")
+            page.fill("input[autocomplete='username']", "asha1")
+            page.fill("input[autocomplete='current-password']", "demo1234")
+            page.click("button:has-text('लॉग इन'), button:has-text('Sign in')")
+            page.wait_for_selector("text=Demo ASHA One")
+
+            page.click("button.lang:has-text('English')")
+            page.wait_for_selector("text=New visit")
+
+            # Register woman with consent
+            page.click("button:has-text('Register a woman')")
+            cbs = page.locator("input[type='checkbox']")
+            cbs.nth(0).check()
+            cbs.nth(1).check()
+            page.click("button:has-text('Continue')")
+            page.locator("input").nth(0).fill("KavyaE2E")
+            page.locator("input[type='number']").nth(0).fill("26")
+            page.click("button:has-text('Save and give her code')")
+            page.wait_for_selector("text=Registered")
+
+            # Record high-risk ANC visit using offline dictation box
+            page.click("button:has-text('New visit')")
+            page.locator("input[placeholder*='BP 150/100']").fill("BP 155/102 Hb 8.2 34 weeks headache")
+            page.click("button:has-text('Read values')")
+            page.wait_for_selector("text=BP 155/102")
+            page.click("button:has-text('Yes, use this')")
+            page.click("button:has-text('Save visit')")
+            page.wait_for_selector("text=High risk")
+            page.wait_for_selector("text=Call 108")
+            page.wait_for_selector("text=Sent to the PHC")
+
+            # Enable 4-digit Lock PIN, verify raw IndexedDB is AES-GCM encrypted, lock and unlock
+            page.click("button:has-text('Back to home')")
+            page.click("button:has-text('Lock PIN')")
+            page.locator("dialog input[type='password']").fill("1234")
+            page.click("dialog button:has-text('Save')")
+            page.wait_for_selector("text=Lock PIN enabled")
+
+            raw_dump = page.evaluate("""() => new Promise((res, rej) => {
+              const r = indexedDB.open('asha-saathi', 1);
+              r.onsuccess = () => {
+                const tx = r.result.transaction('women', 'readonly');
+                const g = tx.objectStore('women').getAll();
+                g.onsuccess = () => res(JSON.stringify(g.result));
+              };
+              r.onerror = () => rej(r.error);
+            })""")
+            assert '"__enc":1' in raw_dump and "KavyaE2E" not in raw_dump, "IndexedDB women must be AES-GCM sealed"
+
+            page.click("button:has-text('Lock PIN')")
+            page.click("dialog button:has-text('Lock screen now')")
+            page.wait_for_selector("text=Screen locked")
+            page.locator("input[type='password']").fill("1234")
+            page.click("button:has-text('Unlock')")
+            page.wait_for_selector("text=Demo ASHA One")
+
+            # Go offline and record a second visit with Preventive Care (IFA, Calcium, Td-1)
+            ctx_asha.set_offline(True)
+            page.click("button:has-text('New visit')")
+            kavya_val = page.locator("select").nth(0).locator("option:has-text('KavyaE2E')").first.get_attribute("value")
+            page.locator("select").nth(0).select_option(kavya_val)
+            page.locator("input[name='weeks']").fill("24")
+            page.locator("input[name='sys']").fill("116")
+            page.locator("input[name='dia']").fill("74")
+            page.click("summary:has-text('Preventive care')")
+            page.locator("input[name='ifa_given']").fill("30")
+            page.locator("details input[type='checkbox']").check()
+            page.locator("select[name='td_dose']").select_option("td1")
+            page.click("button:has-text('Save visit')")
+            page.wait_for_selector("text=Saved on this phone")
+
+            # Come back online and verify queue drains automatically
+            ctx_asha.set_offline(False)
+            page.evaluate("window.dispatchEvent(new Event('online'))")
+            page.click("a[href='#/sync']")
+            page.wait_for_selector("text=Nothing waiting.", timeout=10000)
+
+            # Record a PNC (postnatal) visit + newborn birth doses
+            page.click("a[href='#/']")
+            page.click("button:has-text('New visit')")
+            page.locator("select").nth(0).select_option(kavya_val)
+            page.click("button:has-text('After delivery')")
+            page.locator("input[name='postpartum_days']").fill("4")
+            page.locator("input[name='sys']").fill("118")
+            page.locator("input[name='dia']").fill("76")
+            page.click("summary:has-text('Preventive care')")
+            page.click("button.chip-toggle:has-text('BCG')")
+            page.click("button.chip-toggle:has-text('OPV-0')")
+            page.click("button:has-text('Save visit')")
+            page.wait_for_selector("text=Low risk")
+            page.wait_for_selector("text=Sent to the PHC")
+
+            # Verify rolled-up preventive care chips on woman profile
+            page.click("button:has-text('Back to home')")
+            page.click("a[href='#/women']")
+            page.click("button.woman-card:has-text('KavyaE2E')")
+            page.wait_for_selector("text=IFA: 30 tabs")
+            page.wait_for_selector("text=Td: Td-1")
+            page.wait_for_selector("text=BCG, OPV-0")
+
+            # 2. Officer flow: Live SSE stream + referral approval + outcome + audit verify + PHC stats
+            ctx_off = browser.new_context()
+            opage = ctx_off.new_page()
+            opage.goto(f"{BASE}/", wait_until="networkidle")
+            opage.fill("input[autocomplete='username']", "officer1")
+            opage.fill("input[autocomplete='current-password']", "demo1234")
+            opage.click("button:has-text('लॉग इन'), button:has-text('Sign in')")
+            opage.wait_for_selector("text=Review queue")
+            opage.wait_for_selector("text=● Live", timeout=10000)
+            opage.wait_for_selector("text=KavyaE2E")
+
+            opage.click("button.case-card:has-text('KavyaE2E')")
+            opage.click("button:has-text('Approve referral')")
+            opage.click("dialog button:has-text('Approve referral')")
+            opage.wait_for_selector("text=Referral approved")
+
+            opage.click("a[href='#/referred']")
+            opage.wait_for_selector("text=KavyaE2E")
+            opage.click("button.case-card:has-text('KavyaE2E')")
+            opage.click("button:has-text('Save outcome')")
+            opage.wait_for_selector("text=Outcome saved")
+
+            opage.click("a[href='#/audit']")
+            opage.wait_for_selector("text=Chain verified:", timeout=15000)
+
+            opage.click("a[href='#/stats']")
+            opage.wait_for_selector("text=PHC & Block Performance", timeout=10000)
+
+            # 3. Admin Phone Simulator flow
+            ctx_adm = browser.new_context()
+            apage = ctx_adm.new_page()
+            apage.goto(f"{BASE}/", wait_until="networkidle")
+            apage.fill("input[autocomplete='username']", "admin")
+            apage.fill("input[autocomplete='current-password']", "demo1234")
+            apage.click("button:has-text('लॉग इन'), button:has-text('Sign in')")
+            apage.click("a[href='#/simulator']")
+            apage.wait_for_selector("text=Basic-Phone Simulator")
+            apage.locator("select").nth(0).select_option("en")
+            apage.click("button:has-text('Run IVR (JSON)')")
+            apage.wait_for_selector("text=Welcome to ASHA Saathi", timeout=10000)
+
+            browser.close()
+
+        # 4. Prometheus /metrics endpoint sanity check
+        with urllib.request.urlopen(f"{BASE}/metrics", timeout=3) as mr:
+            mbody = mr.read().decode()
+            assert mr.status == 200 and "asha_women_total" in mbody and "KavyaE2E" not in mbody
+
+        print("PLAYWRIGHT_E2E_OK")
+    finally:
+        proc.terminate()
+        proc.wait(timeout=5)
+
+
+if __name__ == "__main__":
+    main()
