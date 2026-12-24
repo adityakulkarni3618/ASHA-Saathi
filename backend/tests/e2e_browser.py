@@ -100,8 +100,8 @@ def main():
             page.click("button:has-text('Lock PIN')")
             page.click("dialog button:has-text('Lock screen now')")
             page.wait_for_selector("text=Screen locked")
-            page.locator("input[type='password']").fill("1234")
-            page.click("button:has-text('Unlock')")
+            page.locator("main input[type='password']").fill("1234")
+            page.click("main button:has-text('Unlock')")
             page.wait_for_selector("text=Demo ASHA One")
 
             # Go offline and record a second visit with Preventive Care (IFA, Calcium, Td-1)
