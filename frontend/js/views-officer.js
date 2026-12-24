@@ -451,7 +451,7 @@ export async function outbox(ctx) {
 }
 
 export async function adminView(ctx) {
-  const [phcs, villages, users] = await Promise.all([api("/api/admin/phcs"), api("/api/admin/villages"), api("/api/admin/users")]);
+  const [phcs, villages, users, sys] = await Promise.all([api("/api/admin/phcs"), api("/api/admin/villages"), api("/api/admin/users"), api("/api/admin/system")]);
   const root = h("section", { class: "page wide" });
 
   const uName = h("input", { class: "input", placeholder: "username (e.g. asha3)" });
@@ -479,6 +479,12 @@ export async function adminView(ctx) {
         const r = await api("/api/sla/run", { method: "POST" });
         toast(`SLA check ran: ${r.escalated} escalated`, "ok");
       } }, "Run SLA Escalation Check")),
+    h("h2", null, "System Readiness & Adapters"),
+    h("div", { class: "stats" },
+      h("div", { class: "stat" }, h("strong", null, `${sys.version} · ${sys.environment}`), h("span", null, `DB: ${sys.db_dialect} · SLA ${sys.sla_minutes}m`)),
+      h("div", { class: "stat" }, h("strong", { class: sys.audit_chain.ok ? "ok" : "error" }, sys.audit_chain.ok ? "Verified" : "BROKEN"), h("span", null, `Audit chain (${sys.audit_chain.checked} entries)`)),
+      h("div", { class: "stat" }, h("strong", null, `${sys.adapters.sms} / ${sys.adapters.phc} / ${sys.adapters.abdm}`), h("span", null, "Adapters (SMS / PHC / ABDM)")),
+      h("div", { class: "stat" }, h("strong", null, `${sys.outbox.sent} sent · ${sys.outbox.queued} queued`), h("span", null, `Worker: ${sys.background_worker ? "on" : "off"} · Redis: ${sys.redis_configured ? "on" : "memory"} · ML: ${sys.risk_model_present ? "on" : "off"}`))),
     h("h2", null, "Users (ASHAs, Officers, Admins)"),
     h("div", { class: "card", style: "flex-direction:column;align-items:stretch" },
       h("div", { class: "row" }, uName, uFull, uPass, uRole, uPhc, uPhone, uLang),

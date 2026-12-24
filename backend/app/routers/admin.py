@@ -2,13 +2,14 @@
 import csv
 import io
 import json
+import os
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .. import audit, services
+from .. import __version__, audit, services
 from ..config import get_settings
 from ..db import get_db, iso
 from ..deps import require
@@ -33,6 +34,30 @@ def _phc_view(p: PHC) -> dict:
     return {
         "id": p.id, "name": p.name, "block": p.block, "district": p.district,
         "coordinator_name": p.coordinator_name, "has_coordinator_phone": bool(p.coordinator_phone_enc),
+    }
+
+
+@router.get("/system")
+def system_readiness(user: User = Depends(require("admin")), db: Session = Depends(get_db)):
+    """Secret-free operational readiness summary (active adapters, DB dialect, audit integrity, outbox)."""
+    s = get_settings()
+    bind = db.get_bind()
+    outbox = dict(db.execute(select(SmsMessage.status, func.count(SmsMessage.id)).group_by(SmsMessage.status)).all())
+    return {
+        "version": __version__,
+        "environment": s.environment,
+        "db_dialect": bind.dialect.name if bind is not None else "unknown",
+        "audit_chain": audit.verify_chain(db),
+        "sla_minutes": s.sla_minutes,
+        "background_worker": bool(s.run_background_worker),
+        "redis_configured": bool(s.redis_url),
+        "risk_model_present": os.path.exists(s.risk_model_path),
+        "adapters": {
+            "sms": s.sms_provider,
+            "phc": s.phc_provider,
+            "abdm": s.abdm_provider,
+        },
+        "outbox": {k: outbox.get(k, 0) for k in ("queued", "sent", "failed")},
     }
 
 

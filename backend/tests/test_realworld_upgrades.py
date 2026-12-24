@@ -416,6 +416,17 @@ def test_delivery_transition_and_auto_pnc_schedule(client, asha, db):
     assert w["delivery_outcome"] == "live_birth" and w["birth_weight_kg"] == 1.8 and w["delivery_date"] is not None
 
 
+def test_admin_system_readiness_panel_no_secrets(client, asha, officer, admin):
+    assert client.get("/api/admin/system", headers=asha).status_code == 403
+    assert client.get("/api/admin/system", headers=officer).status_code == 403
+    r = client.get("/api/admin/system", headers=admin)
+    assert r.status_code == 200
+    data = r.json()
+    assert set(data["adapters"]) == {"sms", "phc", "abdm"}
+    assert data["audit_chain"]["ok"] is True
+    assert "test-secret-key" not in r.text and "hook" not in r.text
+
+
 
 
 
