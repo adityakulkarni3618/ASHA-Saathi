@@ -1,7 +1,7 @@
 import { api, getSession } from "./api.js";
 import { getLang, t, tIn, symptomName, SPEECH_LANG } from "./i18n.js";
 import { womenAll, womanGet, queueAll, kvGet } from "./db.js";
-import { state, registerWoman, recordVisit, withdrawWoman, syncNow, retryFailed, dismissItem, prettyCode, refreshFromServer } from "./sync.js";
+import { state, registerWoman, recordVisit, recordDelivery, withdrawWoman, syncNow, retryFailed, dismissItem, prettyCode, refreshFromServer } from "./sync.js";
 import { h, field, riskTile, riskDot, reasonList, toast, confirmDialog, fmtDate, fmtAgo, codeBarcode, speakBtn, scanQrDialog, canScanQr, clear } from "./ui.js";
 import { ALL_SYMPTOMS } from "./risk.js";
 import { parseOffline } from "./nlu.js";
@@ -122,6 +122,8 @@ export async function womanDetail(ctx, code) {
         w.td_status && w.td_status !== "none" ? h("span", { class: "chip" }, t("td_chip", { v: t("td_" + w.td_status) })) : null,
         w.ifa_tablets ? h("span", { class: "chip" }, t("ifa_total", { n: w.ifa_tablets })) : null,
         w.birth_doses?.length ? h("span", { class: "chip" }, t("birth_chip", { v: w.birth_doses.map((d) => t("dose_" + d)).join(", ") })) : null,
+        w.delivery_date ? h("span", { class: "chip" }, t("delivered_chip", { d: fmtDate(w.delivery_date) })) : null,
+        w.birth_weight_kg != null ? h("span", { class: "chip" + (w.birth_weight_kg < 2.5 ? " chip-due" : "") }, t(w.birth_weight_kg < 2.5 ? "lbw_chip" : "wt_chip", { w: w.birth_weight_kg })) : null,
         ref?.external_ref ? h("span", { class: "chip" }, t("referral_pass", { ref: ref.external_ref })) : null,
         ref?.outcome ? h("span", { class: "chip" }, t("outcome_" + ref.outcome)) : null)),
     ref?.decision_note ? h("p", { class: "note" }, ref.decision_note) : null,
@@ -140,6 +142,36 @@ export async function womanDetail(ctx, code) {
     } }, t("mark_arrived")) : null,
     h("div", { class: "row no-print" },
       h("button", { class: "btn btn-primary btn-xl", onclick: () => ctx.go("/visit/" + w.code) }, t("new_visit")),
+      !w.delivery_date ? h("button", { class: "btn btn-secondary", onclick: () => {
+        const dIn = h("input", { class: "input", type: "date", value: new Date().toISOString().slice(0, 10), max: new Date().toISOString().slice(0, 10), "aria-label": t("delivery_date") });
+        const oSel = h("select", { class: "input", "aria-label": t("delivery_outcome") },
+          [["live_birth", "del_live_birth"], ["stillbirth", "del_stillbirth"], ["miscarriage", "del_miscarriage"]].map(([k, lbl]) => h("option", { value: k }, t(lbl))));
+        const wtIn = h("input", { class: "input num", type: "number", inputmode: "decimal", min: 0.4, max: 6.5, step: "0.1", placeholder: "2.8", "aria-label": t("birth_weight") });
+        const err = h("p", { class: "error", role: "alert" });
+        const dlg = h("dialog", { class: "dialog" },
+          h("h2", null, t("rec_delivery")),
+          field(t("delivery_date"), dIn),
+          field(t("delivery_outcome"), oSel),
+          field(t("birth_weight"), wtIn, t("birth_weight_hint")),
+          err,
+          h("div", { class: "row" },
+            h("button", { class: "btn btn-quiet", onclick: () => { dlg.close(); dlg.remove(); } }, t("cancel")),
+            h("button", { class: "btn btn-primary", onclick: async () => {
+              err.textContent = "";
+              const bw = wtIn.value === "" ? null : Number(wtIn.value);
+              if (bw !== null && (bw < 0.4 || bw > 6.5)) { err.textContent = t("v_weight"); return; }
+              await recordDelivery(w.code, {
+                delivery_date: dIn.value ? new Date(dIn.value + "T08:00:00Z").toISOString() : new Date().toISOString(),
+                delivery_outcome: oSel.value,
+                birth_weight_kg: bw,
+              });
+              dlg.close(); dlg.remove();
+              toast(t("delivery_saved"), "ok");
+              ctx.render();
+            } }, t("save"))));
+        dlg.addEventListener("close", () => dlg.remove());
+        document.body.append(dlg); dlg.showModal();
+      } }, "👶 " + t("rec_delivery")) : null,
       h("button", { class: "btn btn-quiet", onclick: () => window.print() }, t("print_card"))),
     w.visits.length ? h("h2", null, t("history")) : null,
     h("div", { class: "stack" }, w.visits.map((v) => h("div", { class: "card visit-row" },
@@ -342,17 +374,27 @@ export async function visitForm(ctx, preset) {
         e.currentTarget.setAttribute("aria-pressed", birthChosen.has(d));
       } }, t("dose_" + d)))));
   let visitType = "anc";
-  const typeSeg = h("div", { class: "seg", role: "group" }, [["anc", "vt_anc"], ["pnc", "vt_pnc"]].map(([k, lbl]) => {
-    const b = h("button", { type: "button", class: "seg-btn" + (visitType === k ? " on" : ""), onclick: () => {
-      visitType = k;
-      typeSeg.querySelectorAll(".seg-btn").forEach((x) => x.classList.remove("on"));
-      b.classList.add("on");
-      ancWrap.hidden = k !== "anc";
-      pncWrap.hidden = k !== "pnc";
-      birthWrap.hidden = k !== "pnc";
-    } }, t(lbl));
-    return b;
-  }));
+  const setVisitType = (k) => {
+    visitType = k;
+    typeSeg.querySelectorAll(".seg-btn").forEach((x, idx) => x.classList.toggle("on", (idx === 0 ? "anc" : "pnc") === k));
+    ancWrap.hidden = k !== "anc";
+    pncWrap.hidden = k !== "pnc";
+    birthWrap.hidden = k !== "pnc";
+  };
+  const typeSeg = h("div", { class: "seg", role: "group" }, [["anc", "vt_anc"], ["pnc", "vt_pnc"]].map(([k, lbl]) =>
+    h("button", { type: "button", class: "seg-btn" + (visitType === k ? " on" : ""), onclick: () => setVisitType(k) }, t(lbl))));
+  const syncWomanVisitMode = () => {
+    const w = women.find((x) => x.code === sel.value);
+    if (w?.delivery_date) {
+      setVisitType("pnc");
+      if (!pncDays.value) {
+        const d = Math.max(0, Math.min(42, Math.floor((Date.now() - new Date(w.delivery_date).getTime()) / 86400000)));
+        pncDays.value = String(d);
+      }
+    }
+  };
+  sel.addEventListener("change", syncWomanVisitMode);
+  syncWomanVisitMode();
   const chosen = new Set();
   let via = "app", assisted = false;
   const err = h("p", { class: "error", role: "alert" });
@@ -437,7 +479,7 @@ export async function result(ctx) {
 // ------------------------------------------------------------------------------------- sync page
 export async function syncPage(ctx) {
   const q = await queueAll();
-  const describe = (i) => (i.op.op === "create_woman" ? `${t("register_woman")}: ${i.op.display_name}` : i.op.op === "create_visit" ? `${t("new_visit")}: ${prettyCode(i.op.woman_code)}` : `${t("withdraw")}: ${prettyCode(i.op.woman_code)}`);
+  const describe = (i) => (i.op.op === "create_woman" ? `${t("register_woman")}: ${i.op.display_name}` : i.op.op === "create_visit" ? `${t("new_visit")}: ${prettyCode(i.op.woman_code)}` : i.op.op === "record_delivery" ? `${t("rec_delivery")}: ${prettyCode(i.op.woman_code)}` : `${t("withdraw")}: ${prettyCode(i.op.woman_code)}`);
   return h("section", { class: "page" }, h("h1", null, t("sync_title")),
     h("p", { class: state.online ? "ok" : "muted" }, state.online ? t("online") : t("offline")),
     h("p", { class: "muted" }, state.lastSync ? t("last_sync", { t: fmtAgo(state.lastSync) }) : t("last_sync_never")),

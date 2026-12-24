@@ -69,6 +69,11 @@ const S = {
     pin_lock_now: "Lock screen now", pin_remove: "Remove PIN", pin_bad: "PIN must be 4–6 digits",
     vault_locked_title: "Screen locked", vault_locked_hint: "Enter your Lock PIN to view patient records on this phone.",
     unlock: "Unlock", wrong_pin: "Wrong PIN. Try again.",
+    rec_delivery: "Record delivery", delivery_date: "Delivery date", delivery_outcome: "Delivery outcome",
+    del_live_birth: "Live birth", del_stillbirth: "Stillbirth", del_miscarriage: "Miscarriage",
+    birth_weight: "Newborn birth weight (kg, optional)", birth_weight_hint: "Normal >= 2.5 kg · Low < 2.5 kg",
+    delivery_saved: "Delivery recorded. Switched to 42-day postnatal HBNC schedule.",
+    delivered_chip: "Delivered: {d}", lbw_chip: "Low birth weight: {w} kg", wt_chip: "Birth wt: {w} kg", v_weight: "Birth weight must be 0.4–6.5 kg.",
   },
   mr: {
     app_name: "आशा साथी", tagline: "प्रत्येक गरोदर महिलेसाठी तपासणीचा साथी",
@@ -139,6 +144,11 @@ const S = {
     pin_lock_now: "आता लॉक करा", pin_remove: "पिन काढा", pin_bad: "पिन 4–6 अंकांचा असावा",
     vault_locked_title: "स्क्रीन लॉक आहे", vault_locked_hint: "फोनवरील माहिती पाहण्यासाठी तुमचा पिन टाका.",
     unlock: "उघडा", wrong_pin: "चुकीचा पिन. पुन्हा प्रयत्न करा.",
+    rec_delivery: "प्रसूती नोंदवा", delivery_date: "प्रसूतीची तारीख", delivery_outcome: "प्रसूतीचा परिणाम",
+    del_live_birth: "जिवंत बाळ", del_stillbirth: "मृत जन्म", del_miscarriage: "गर्भपात",
+    birth_weight: "बाळाचे वजन (किलो, ऐच्छिक)", birth_weight_hint: "सामान्य >= 2.5 किलो · कमी < 2.5 किलो",
+    delivery_saved: "प्रसूती नोंदवली. आता 42 दिवसांची HBNC/PNC तपासणी लागू झाली.",
+    delivered_chip: "प्रसूती: {d}", lbw_chip: "कमी वजन: {w} kg", wt_chip: "जन्म वजन: {w} kg", v_weight: "वजन 0.4 ते 6.5 किलो असावे.",
   },
   hi: {
     app_name: "आशा साथी", tagline: "हर गर्भवती महिला के लिए जाँच का साथी",
@@ -209,6 +219,11 @@ const S = {
     pin_lock_now: "अभी लॉक करें", pin_remove: "पिन हटाएँ", pin_bad: "पिन 4–6 अंकों का होना चाहिए",
     vault_locked_title: "स्क्रीन लॉक है", vault_locked_hint: "फ़ोन के रिकॉर्ड देखने के लिए अपना लॉक पिन डालें।",
     unlock: "अनलॉक करें", wrong_pin: "गलत पिन। फिर कोशिश करें।",
+    rec_delivery: "प्रसव दर्ज करें", delivery_date: "प्रसव की तारीख़", delivery_outcome: "प्रसव परिणाम",
+    del_live_birth: "जीवित जन्म", del_stillbirth: "मृत जन्म", del_miscarriage: "गर्भपात",
+    birth_weight: "शिशु का जन्म वज़न (किलो, वैकल्पिक)", birth_weight_hint: "सामान्य >= 2.5 किलो · कम < 2.5 किलो",
+    delivery_saved: "प्रसव दर्ज हुआ। अब 42 दिन की HBNC/PNC जाँच लागू हो गई है।",
+    delivered_chip: "प्रसव: {d}", lbw_chip: "कम वज़न: {w} kg", wt_chip: "जन्म वज़न: {w} kg", v_weight: "वज़न 0.4–6.5 किलो होना चाहिए।",
   },
 };
 

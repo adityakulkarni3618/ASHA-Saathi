@@ -68,15 +68,16 @@ function openPinDialog() {
     h("label", { class: "field" }, h("span", { class: "field-label" }, t("pin_enter")), pinIn),
     err,
     h("div", { class: "row" },
-      h("button", { class: "btn btn-quiet", onclick: () => dlg.close() }, t("cancel")),
-      active ? h("button", { class: "btn btn-secondary", onclick: () => { dlg.close(); lockVault(); route(); } }, t("pin_lock_now")) : null,
-      active ? h("button", { class: "btn btn-danger-quiet", style: "margin-top:0", onclick: async () => { await disablePin(); dlg.close(); toast(t("pin_removed"), "ok"); route(); } }, t("pin_remove")) : null,
+      h("button", { class: "btn btn-quiet", onclick: () => { dlg.close(); dlg.remove(); } }, t("cancel")),
+      active ? h("button", { class: "btn btn-secondary", onclick: () => { dlg.close(); dlg.remove(); lockVault(); route(); } }, t("pin_lock_now")) : null,
+      active ? h("button", { class: "btn btn-danger-quiet", style: "margin-top:0", onclick: async () => { await disablePin(); dlg.close(); dlg.remove(); toast(t("pin_removed"), "ok"); route(); } }, t("pin_remove")) : null,
       h("button", { class: "btn btn-primary", onclick: async () => {
         err.textContent = "";
         const val = pinIn.value.trim();
         if (!/^\d{4,6}$/.test(val)) { err.textContent = t("pin_bad"); return; }
         await enablePin(val);
         dlg.close();
+        dlg.remove();
         toast(t("pin_saved"), "ok");
         route();
       } }, t("save"))));

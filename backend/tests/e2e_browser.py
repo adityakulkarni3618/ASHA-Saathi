@@ -100,8 +100,8 @@ def main():
             page.click("button:has-text('Lock PIN')")
             page.click("dialog button:has-text('Lock screen now')")
             page.wait_for_selector("text=Screen locked")
-            page.locator("input[type='password']").fill("1234")
-            page.click("button:has-text('Unlock')")
+            page.locator("main input[type='password']").fill("1234")
+            page.click("main button:has-text('Unlock')")
             page.wait_for_selector("text=Demo ASHA One")
 
             # Go offline and record a second visit with Preventive Care (IFA, Calcium, Td-1)
@@ -125,11 +125,17 @@ def main():
             page.click("a[href='#/sync']")
             page.wait_for_selector("text=Nothing waiting.", timeout=10000)
 
-            # Record a PNC (postnatal) visit + newborn birth doses
-            page.click("a[href='#/']")
+            # Record delivery outcome & birth weight on KavyaE2E, then confirm New visit auto-switches to PNC
+            page.click("a[href='#/women']")
+            page.click("button.woman-card:has-text('KavyaE2E')")
+            page.click("button:has-text('Record delivery')")
+            page.locator("dialog input[type='number']").fill("2.4")
+            page.click("dialog button:has-text('Save')")
+            page.wait_for_selector("text=Low birth weight: 2.4 kg")
             page.click("button:has-text('New visit')")
-            page.locator("select").nth(0).select_option(kavya_val)
-            page.click("button:has-text('After delivery')")
+            page.wait_for_selector("input[name='postpartum_days']")
+
+            # Record the auto-switched PNC (postnatal) visit + newborn birth doses
             page.locator("input[name='postpartum_days']").fill("4")
             page.locator("input[name='sys']").fill("118")
             page.locator("input[name='dia']").fill("76")
@@ -140,13 +146,14 @@ def main():
             page.wait_for_selector("text=Low risk")
             page.wait_for_selector("text=Sent to the PHC")
 
-            # Verify rolled-up preventive care chips on woman profile
+            # Verify rolled-up preventive care + LBW chips on woman profile
             page.click("button:has-text('Back to home')")
             page.click("a[href='#/women']")
             page.click("button.woman-card:has-text('KavyaE2E')")
             page.wait_for_selector("text=IFA: 30 tabs")
             page.wait_for_selector("text=Td: Td-1")
             page.wait_for_selector("text=BCG, OPV-0")
+            page.wait_for_selector("text=Low birth weight: 2.4 kg")
 
             # 2. Officer flow: Live SSE stream + referral approval + outcome + audit verify + PHC stats
             ctx_off = browser.new_context()
@@ -157,6 +164,7 @@ def main():
             opage.click("button:has-text('लॉग इन'), button:has-text('Sign in')")
             opage.wait_for_selector("text=Review queue")
             opage.wait_for_selector("text=● Live", timeout=10000)
+            opage.wait_for_selector("text=Shift Handover CSV")
             opage.wait_for_selector("text=KavyaE2E")
 
             opage.click("button.case-card:has-text('KavyaE2E')")
@@ -188,6 +196,9 @@ def main():
             apage.locator("select").nth(0).select_option("en")
             apage.click("button:has-text('Run IVR (JSON)')")
             apage.wait_for_selector("text=Welcome to ASHA Saathi", timeout=10000)
+
+            apage.click("a[href='#/admin']")
+            apage.wait_for_selector("text=System Readiness & Adapters", timeout=10000)
 
             browser.close()
 

@@ -62,6 +62,11 @@ def sync(body: SyncIn, user: User = Depends(require("asha")), db: Session = Depe
                 db.commit()
                 results.append({"client_uuid": op.client_uuid, "status": "ok" if created else "duplicate",
                                 "data": services.visit_view(v)})
+            elif op.op == "record_delivery":
+                w, created = services.record_delivery(db, user, d)
+                db.commit()
+                results.append({"client_uuid": op.client_uuid, "status": "ok" if created else "duplicate",
+                                "data": {"delivery_date": services.iso(w.delivery_date), "delivery_outcome": w.delivery_outcome, "birth_weight_kg": w.birth_weight_kg}})
             else:
                 try:
                     w = services.find_woman(db, user, op.woman_code)

@@ -218,7 +218,9 @@ function caseDetail(c, refresh) {
       h("div", null, h("h2", null, c.woman.display_name),
         h("p", { class: "muted" }, [
           `${c.woman.age} yrs`, c.woman.village || "village n/a", `ASHA ${c.woman.asha}`,
-          c.woman.gravida ? `G${c.woman.gravida}` : null, c.woman.high_risk_history ? "HRP history" : null, `code ${c.woman.code}`,
+          c.woman.gravida ? `G${c.woman.gravida}` : null, c.woman.high_risk_history ? "HRP history" : null,
+          c.woman.delivery_date ? `Delivered${c.woman.birth_weight_kg ? ` (${c.woman.birth_weight_kg} kg)` : ""}` : null,
+          `code ${c.woman.code}`,
         ].filter(Boolean).join(" · "))),
       slaBadge(c)),
     riskTile(risk, { big: true }),
@@ -297,12 +299,17 @@ export async function queue(ctx, status = "pending") {
     },
   }, soundOn ? "🔔 Sound: On" : "🔇 Sound: Off") : null;
 
+  const handoverBtn = status !== "rejected" ? h("button", { class: "btn btn-secondary", onclick: () => downloadCsv("/api/admin/export/handover.csv", "asha-saathi-shift-handover.csv") }, "Shift Handover CSV") : null;
+
   root.append(
     h("div", { class: "row", style: "justify-content:space-between;align-items:center" },
       h("div", { class: "row", style: "align-items:center;margin:0" },
         h("h1", null, status === "pending" ? "Review queue" : status === "approved" ? "Referred" : "Reviewed, not referred"),
         liveChip),
-      status === "pending" ? soundBtn : h("button", { class: "btn btn-secondary", onclick: () => downloadCsv("/api/admin/export/referrals.csv", "asha-saathi-referrals.csv") }, "Export CSV")),
+      h("div", { class: "row", style: "margin:0" },
+        status === "pending" ? soundBtn : null,
+        handoverBtn,
+        status !== "pending" ? h("button", { class: "btn btn-secondary", onclick: () => downloadCsv("/api/admin/export/referrals.csv", "asha-saathi-referrals.csv") }, "Export CSV") : null)),
     h("div", { class: "row" }, searchIn, filterRow),
     h("div", { class: "split" }, list, detail),
   );
@@ -449,7 +456,7 @@ export async function outbox(ctx) {
 }
 
 export async function adminView(ctx) {
-  const [phcs, villages, users] = await Promise.all([api("/api/admin/phcs"), api("/api/admin/villages"), api("/api/admin/users")]);
+  const [phcs, villages, users, sys] = await Promise.all([api("/api/admin/phcs"), api("/api/admin/villages"), api("/api/admin/users"), api("/api/admin/system")]);
   const root = h("section", { class: "page wide" });
 
   const uName = h("input", { class: "input", placeholder: "username (e.g. asha3)" });
@@ -477,6 +484,12 @@ export async function adminView(ctx) {
         const r = await api("/api/sla/run", { method: "POST" });
         toast(`SLA check ran: ${r.escalated} escalated`, "ok");
       } }, "Run SLA Escalation Check")),
+    h("h2", null, "System Readiness & Adapters"),
+    h("div", { class: "stats" },
+      h("div", { class: "stat" }, h("strong", null, `${sys.version} · ${sys.environment}`), h("span", null, `DB: ${sys.db_dialect} · SLA ${sys.sla_minutes}m`)),
+      h("div", { class: "stat" }, h("strong", { class: sys.audit_chain.ok ? "ok" : "error" }, sys.audit_chain.ok ? "Verified" : "BROKEN"), h("span", null, `Audit chain (${sys.audit_chain.checked} entries)`)),
+      h("div", { class: "stat" }, h("strong", null, `${sys.adapters.sms} / ${sys.adapters.phc} / ${sys.adapters.abdm}`), h("span", null, "Adapters (SMS / PHC / ABDM)")),
+      h("div", { class: "stat" }, h("strong", null, `${sys.outbox.sent} sent · ${sys.outbox.queued} queued`), h("span", null, `Worker: ${sys.background_worker ? "on" : "off"} · Redis: ${sys.redis_configured ? "on" : "memory"} · ML: ${sys.risk_model_present ? "on" : "off"}`))),
     h("h2", null, "Users (ASHAs, Officers, Admins)"),
     h("div", { class: "card", style: "flex-direction:column;align-items:stretch" },
       h("div", { class: "row" }, uName, uFull, uPass, uRole, uPhc, uPhone, uLang),

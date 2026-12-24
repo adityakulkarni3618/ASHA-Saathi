@@ -392,6 +392,51 @@ def test_pnc_sms_ivr_localized_status_and_audio_assets(client, asha):
         assert data[:4] == b"RIFF" and len(data) > 1000
 
 
+def test_delivery_transition_and_auto_pnc_schedule(client, asha, db):
+    reg = sync(client, asha, woman_op(code="BRTH2345"))
+    assert reg[0]["status"] == "ok"
+    code = reg[0]["data"]["code"]
+
+    del_dt = (utcnow() - timedelta(days=3)).isoformat() + "Z"
+    res = sync(client, asha, {
+        "op": "record_delivery",
+        "client_uuid": str(uuid.uuid4()),
+        "woman_code": code,
+        "delivery_date": del_dt,
+        "delivery_outcome": "live_birth",
+        "birth_weight_kg": 1.8,
+    })
+    assert res[0]["status"] == "ok" and res[0]["data"]["birth_weight_kg"] == 1.8
+
+    # PNC visit omitting postpartum_days auto-computes days since delivery
+    v = sync(client, asha, visit_op(code, visit_type="pnc", postpartum_days=None, weeks=None))
+    assert v[0]["status"] == "ok" and v[0]["data"]["postpartum_days"] in (2, 3, 4)
+
+    w = client.get(f"/api/women/{code}", headers=asha).json()
+    assert w["delivery_outcome"] == "live_birth" and w["birth_weight_kg"] == 1.8 and w["delivery_date"] is not None
+
+
+def test_admin_system_readiness_panel_no_secrets(client, asha, officer, admin):
+    assert client.get("/api/admin/system", headers=asha).status_code == 403
+    assert client.get("/api/admin/system", headers=officer).status_code == 403
+    r = client.get("/api/admin/system", headers=admin)
+    assert r.status_code == 200
+    data = r.json()
+    assert set(data["adapters"]) == {"sms", "phc", "abdm"}
+    assert data["audit_chain"]["ok"] is True
+    assert "test-secret-key" not in r.text and "hook" not in r.text
+
+
+def test_shift_handover_csv_export_and_deidentification(client, asha, officer):
+    reg = sync(client, asha, woman_op(name="HandoverSecret", phone="9777000111", code="HNDO2345"))
+    code = reg[0]["data"]["code"]
+    sync(client, asha, visit_op(code, bp_sys=155, bp_dia=102, symptoms=["severe_headache"]))
+    csv_r = client.get("/api/admin/export/handover.csv", headers=officer)
+    assert csv_r.status_code == 200 and "text/csv" in csv_r.headers["content-type"]
+    assert "pending_decision" in csv_r.text
+    assert "HandoverSecret" not in csv_r.text and "9777000111" not in csv_r.text
+
+
 
 
 

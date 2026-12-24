@@ -6,7 +6,7 @@ Interactive docs at `/docs` (OpenAPI). Summary:
 |---|---|---|
 | `POST /api/auth/login` · `GET /api/auth/me` · `POST /api/auth/password` | all | sign in; current user; change password |
 | `GET /api/bootstrap` | ASHA | her women + villages for offline use |
-| `POST /api/sync` | ASHA | idempotent batch: `create_woman`, `create_visit`, `withdraw_consent` |
+| `POST /api/sync` | ASHA | idempotent batch: `create_woman`, `create_visit`, `record_delivery`, `withdraw_consent` |
 | `GET /api/women`, `/api/women/{code}` | ASHA | her women |
 | `POST /api/voice/parse` | ASHA | dictation → fields + read-back text |
 | `POST /api/voice/transcribe` | ASHA | optional server Whisper |
@@ -17,8 +17,8 @@ Interactive docs at `/docs` (OpenAPI). Summary:
 | `GET /api/watchlist` · `/api/stats` · `/api/stats/phcs` | officer/admin | follow-up list; programme numbers; per-PHC/block supervisor breakdown |
 | `GET /api/audit` · `/api/audit/verify` | officer/admin | audit trail; chain check |
 | `GET /api/outbox` · `POST /api/sla/run` | admin | SMS outbox; run escalation now |
-| `GET/POST /api/admin/users`, `/villages`, `/phcs` | admin | manage ASHAs, officers, and villages |
-| `GET /api/admin/export/referrals.csv`, `/audit.csv` | officer/admin | de-identified CSV exports |
+| `GET/POST /api/admin/users`, `/villages`, `/phcs` · `GET /api/admin/system` | admin | manage ASHAs, officers, villages; secret-free adapter & audit readiness check |
+| `GET /api/admin/export/referrals.csv`, `/handover.csv`, `/audit.csv` | officer/admin | de-identified CSV exports & officer shift handover list |
 | `GET /api/public/status/{code}` | anyone | one status word |
 | `POST /api/public/withdraw` | anyone (code + registered mobile) | self-service data erasure |
 | `POST /api/sms/inbound` | SMS gateway (secret header) | `VISIT` (ANC + `PNC <DAY>`) / `STATUS` (bilingual) / `WITHDRAW` |

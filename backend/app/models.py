@@ -60,6 +60,8 @@ class Woman(Base):
     last_uncertain: Mapped[bool] = mapped_column(Boolean, default=False)
     next_visit_due: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     delivery_date: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    delivery_outcome: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    birth_weight_kg: Mapped[float | None] = mapped_column(Float, nullable=True)
     gravida: Mapped[int | None] = mapped_column(Integer, nullable=True)
     high_risk_history: Mapped[bool] = mapped_column(Boolean, default=False)
     td_status: Mapped[str | None] = mapped_column(String(20), nullable=True)
