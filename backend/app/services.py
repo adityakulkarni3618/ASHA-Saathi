@@ -111,7 +111,9 @@ def woman_view(w: Woman, with_visits: bool = False) -> dict:
         "gravida": w.gravida, "high_risk_history": w.high_risk_history,
         "td_status": w.td_status, "ifa_tablets": w.ifa_tablets or 0, "birth_doses": w.birth_doses or [],
         "last_visit_at": iso(w.last_visit_at), "last_level": w.last_level, "last_uncertain": w.last_uncertain,
-        "next_visit_due": iso(w.next_visit_due), "delivery_date": iso(w.delivery_date), "overdue_days": overdue_days,
+        "next_visit_due": iso(w.next_visit_due), "delivery_date": iso(w.delivery_date),
+        "delivery_outcome": w.delivery_outcome, "birth_weight_kg": w.birth_weight_kg,
+        "overdue_days": overdue_days,
         "status": status_label(w),
     }
     if with_visits:
@@ -151,7 +153,8 @@ def case_view(ref: Referral) -> dict:
         "external_ref": ref.external_ref,
         "outcome": ref.outcome, "outcome_note": ref.outcome_note, "outcome_at": iso(ref.outcome_at),
         "woman": {"code": w.code, "display_name": w.display_name, "age": w.age, "village": w.village.name if w.village else None,
-                  "asha": w.asha.full_name, "assisted": w.assisted, "gravida": w.gravida, "high_risk_history": w.high_risk_history},
+                  "asha": w.asha.full_name, "assisted": w.assisted, "gravida": w.gravida, "high_risk_history": w.high_risk_history,
+                  "delivery_date": iso(w.delivery_date), "delivery_outcome": w.delivery_outcome, "birth_weight_kg": w.birth_weight_kg},
         "visit": visit_view(v), "trend": _compute_trend(v, prior), "history": history,
     }
 
@@ -249,6 +252,38 @@ def withdraw_consent(db: Session, actor: User | None, woman: Woman, via: str) ->
     return {"erased": True, "visits_erased": n_visits}
 
 
+def record_delivery(db: Session, actor: User, op: dict) -> tuple[Woman, bool]:
+    if actor.role != "asha":
+        raise OpError("forbidden", "Only an ASHA can record delivery details.", 403)
+    woman = find_woman(db, actor, op.get("woman_code", ""))
+    now = utcnow()
+    del_dt = min(_parse_dt(op.get("delivery_date"), now), now + timedelta(days=1))
+    outcome = op.get("delivery_outcome") if op.get("delivery_outcome") in ("live_birth", "stillbirth", "miscarriage") else "live_birth"
+    bw_raw = op.get("birth_weight_kg")
+    bw = round(float(bw_raw), 2) if isinstance(bw_raw, (int, float)) and not isinstance(bw_raw, bool) else None
+    if bw is not None and not (0.4 <= bw <= 6.5):
+        raise OpError("validation", "Birth weight must be between 0.4 and 6.5 kg.")
+
+    if (
+        woman.delivery_outcome == outcome
+        and woman.delivery_date is not None
+        and woman.delivery_date.date() == del_dt.date()
+        and woman.birth_weight_kg == bw
+    ):
+        return woman, False
+
+    woman.delivery_date = del_dt
+    woman.delivery_outcome = outcome
+    woman.birth_weight_kg = bw
+    elapsed = max(0, (now.date() - del_dt.date()).days)
+    due_days = 1 if (bw is not None and bw < 2.0) else (3 if elapsed <= 7 else 7)
+    woman.next_visit_due = now + timedelta(days=due_days)
+
+    h = subject_hash(woman.code)
+    audit.log(db, actor, "delivery_recorded", "woman", h, {"outcome": outcome, "lbw": bool(bw is not None and bw < 2.5)})
+    return woman, True
+
+
 # ----------------------------------------------------------------------------------------- visits
 def _next_visit_due(visit_date: datetime, level: str, uncertain: bool, weeks: int | None, visit_type: str = "anc", postpartum_days: int | None = None) -> datetime:
     if level == "high" or uncertain:
@@ -287,6 +322,8 @@ def record_visit(db: Session, actor: User, op: dict) -> tuple[Visit, bool]:
     weeks, sys_, dia = _int(op.get("weeks")), _int(op.get("bp_sys")), _int(op.get("bp_dia"))
     visit_type = "pnc" if op.get("visit_type") == "pnc" else "anc"
     postpartum_days = _int(op.get("postpartum_days"))
+    if visit_type == "pnc" and postpartum_days is None and woman.delivery_date is not None:
+        postpartum_days = max(0, min(42, (visit_date.date() - woman.delivery_date.date()).days))
     hb = float(op["hb"]) if isinstance(op.get("hb"), (int, float)) and not isinstance(op.get("hb"), bool) else None
 
     a = assess(

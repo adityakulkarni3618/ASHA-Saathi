@@ -218,7 +218,9 @@ function caseDetail(c, refresh) {
       h("div", null, h("h2", null, c.woman.display_name),
         h("p", { class: "muted" }, [
           `${c.woman.age} yrs`, c.woman.village || "village n/a", `ASHA ${c.woman.asha}`,
-          c.woman.gravida ? `G${c.woman.gravida}` : null, c.woman.high_risk_history ? "HRP history" : null, `code ${c.woman.code}`,
+          c.woman.gravida ? `G${c.woman.gravida}` : null, c.woman.high_risk_history ? "HRP history" : null,
+          c.woman.delivery_date ? `Delivered${c.woman.birth_weight_kg ? ` (${c.woman.birth_weight_kg} kg)` : ""}` : null,
+          `code ${c.woman.code}`,
         ].filter(Boolean).join(" · "))),
       slaBadge(c)),
     riskTile(risk, { big: true }),

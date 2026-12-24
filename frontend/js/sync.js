@@ -88,6 +88,23 @@ export async function withdrawWoman(code) {
   await refreshCounts();
 }
 
+export async function recordDelivery(code, { delivery_date, delivery_outcome, birth_weight_kg }) {
+  const woman = await womanGet(code);
+  const dt = delivery_date || new Date().toISOString();
+  const bw = birth_weight_kg ?? null;
+  const op = { op: "record_delivery", client_uuid: uuid(), woman_code: code, delivery_date: dt, delivery_outcome: delivery_outcome || "live_birth", birth_weight_kg: bw };
+  if (woman) {
+    woman.delivery_date = dt;
+    woman.delivery_outcome = op.delivery_outcome;
+    woman.birth_weight_kg = bw;
+    const dueDays = bw != null && bw < 2.0 ? 1 : 3;
+    woman.next_visit_due = new Date(Date.now() + dueDays * 86400000).toISOString();
+    await womanPut(woman);
+  }
+  await enqueue(op);
+  return op;
+}
+
 // ---- replay ------------------------------------------------------------------------------------
 export function syncSoon(ms = 300) { clearTimeout(timer); timer = setTimeout(syncNow, ms); }
 
@@ -174,6 +191,14 @@ async function doRefresh() {
       if (item.op.op === "create_woman" && !byUuid.has(item.op.client_uuid) && local.has(item.op.code)) serverWomen.push(local.get(item.op.code));
     }
     for (const item of queue) {
+      if (item.op.op === "record_delivery") {
+        const w = byCode.get(item.op.woman_code) || serverWomen.find((x) => x.code === item.op.woman_code);
+        if (w) {
+          w.delivery_date = item.op.delivery_date;
+          w.delivery_outcome = item.op.delivery_outcome;
+          w.birth_weight_kg = item.op.birth_weight_kg;
+        }
+      }
       if (item.op.op !== "create_visit" || !item.local) continue;
       const w = byCode.get(item.op.woman_code) || serverWomen.find((x) => x.code === item.op.woman_code);
       if (w && !w.visits.some((v) => v.client_uuid === item.id)) {

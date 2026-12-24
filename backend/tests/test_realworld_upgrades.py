@@ -392,6 +392,30 @@ def test_pnc_sms_ivr_localized_status_and_audio_assets(client, asha):
         assert data[:4] == b"RIFF" and len(data) > 1000
 
 
+def test_delivery_transition_and_auto_pnc_schedule(client, asha, db):
+    reg = sync(client, asha, woman_op(code="BRTH2345"))
+    assert reg[0]["status"] == "ok"
+    code = reg[0]["data"]["code"]
+
+    del_dt = (utcnow() - timedelta(days=3)).isoformat() + "Z"
+    res = sync(client, asha, {
+        "op": "record_delivery",
+        "client_uuid": str(uuid.uuid4()),
+        "woman_code": code,
+        "delivery_date": del_dt,
+        "delivery_outcome": "live_birth",
+        "birth_weight_kg": 1.8,
+    })
+    assert res[0]["status"] == "ok" and res[0]["data"]["birth_weight_kg"] == 1.8
+
+    # PNC visit omitting postpartum_days auto-computes days since delivery
+    v = sync(client, asha, visit_op(code, visit_type="pnc", postpartum_days=None, weeks=None))
+    assert v[0]["status"] == "ok" and v[0]["data"]["postpartum_days"] in (2, 3, 4)
+
+    w = client.get(f"/api/women/{code}", headers=asha).json()
+    assert w["delivery_outcome"] == "live_birth" and w["birth_weight_kg"] == 1.8 and w["delivery_date"] is not None
+
+
 
 
 

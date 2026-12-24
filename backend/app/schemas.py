@@ -66,7 +66,16 @@ class WithdrawOp(BaseModel):
     via: Literal["asha", "app"] = "asha"
 
 
-Op = Annotated[Union[WomanOp, VisitOp, WithdrawOp], Field(discriminator="op")]
+class DeliveryOp(BaseModel):
+    op: Literal["record_delivery"]
+    client_uuid: str = Field(min_length=8, max_length=64)
+    woman_code: str = Field(max_length=16)
+    delivery_date: str | None = None
+    delivery_outcome: Literal["live_birth", "stillbirth", "miscarriage"] = "live_birth"
+    birth_weight_kg: float | None = Field(default=None, ge=0.4, le=6.5)
+
+
+Op = Annotated[Union[WomanOp, VisitOp, DeliveryOp, WithdrawOp], Field(discriminator="op")]
 
 
 class SyncIn(BaseModel):
