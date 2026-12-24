@@ -427,6 +427,16 @@ def test_admin_system_readiness_panel_no_secrets(client, asha, officer, admin):
     assert "test-secret-key" not in r.text and "hook" not in r.text
 
 
+def test_shift_handover_csv_export_and_deidentification(client, asha, officer):
+    reg = sync(client, asha, woman_op(name="HandoverSecret", phone="9777000111", code="HNDO2345"))
+    code = reg[0]["data"]["code"]
+    sync(client, asha, visit_op(code, bp_sys=155, bp_dia=102, symptoms=["severe_headache"]))
+    csv_r = client.get("/api/admin/export/handover.csv", headers=officer)
+    assert csv_r.status_code == 200 and "text/csv" in csv_r.headers["content-type"]
+    assert "pending_decision" in csv_r.text
+    assert "HandoverSecret" not in csv_r.text and "9777000111" not in csv_r.text
+
+
 
 
 

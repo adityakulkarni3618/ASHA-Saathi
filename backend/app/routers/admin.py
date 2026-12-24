@@ -6,12 +6,12 @@ import os
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from .. import __version__, audit, services
 from ..config import get_settings
-from ..db import get_db, iso
+from ..db import get_db, iso, utcnow
 from ..deps import require
 from ..models import PHC, AuditLog, Referral, SmsMessage, User, Village
 from ..schemas import IvrInboundIn, PhcCreateIn, PhcPatchIn, SmsInboundIn, UserCreateIn, UserPatchIn, VillageCreateIn
@@ -212,6 +212,47 @@ def export_referrals_csv(user: User = Depends(require("officer", "admin")), db: 
         iter([buf.getvalue()]),
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": 'attachment; filename="asha-saathi-referrals.csv"'},
+    )
+
+
+@router.get("/export/handover.csv")
+def export_shift_handover_csv(user: User = Depends(require("officer", "admin")), db: Session = Depends(get_db)):
+    """De-identified active shift handover list (pending, escalated, or approved awaiting arrival)."""
+    now = utcnow()
+    q = select(Referral).where(
+        or_(
+            Referral.status == "pending",
+            (Referral.status == "approved") & (Referral.outcome.is_(None) | (Referral.outcome == "awaiting_arrival")),
+        )
+    )
+    if user.role != "admin":
+        q = q.where(Referral.phc_id == user.phc_id)
+    rows = db.execute(q.limit(2000)).scalars().all()
+    rows.sort(key=lambda r: (
+        0 if r.status == "pending" else 1,
+        not r.visit.critical,
+        r.due_at,
+    ))
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["referral_id", "phc_id", "subject_ref", "stage", "visit_type", "risk_level", "critical", "minutes_left", "created_at", "decided_at", "external_ref"])
+    for r in rows:
+        v = r.visit
+        stage = (
+            "escalated_overdue"
+            if r.status == "pending" and (r.escalated_at is not None or r.due_at <= now)
+            else ("pending_decision" if r.status == "pending" else "awaiting_arrival")
+        )
+        mins_left = int((r.due_at - now).total_seconds() // 60) if r.status == "pending" else ""
+        w.writerow([
+            r.id, r.phc_id, subject_hash(r.woman.code), stage, v.visit_type,
+            v.risk_level, v.critical, mins_left, iso(r.created_at) or "", iso(r.decided_at) or "", r.external_ref or "",
+        ])
+    buf.seek(0)
+    return StreamingResponse(
+        iter([buf.getvalue()]),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="asha-saathi-shift-handover.csv"'},
     )
 
 

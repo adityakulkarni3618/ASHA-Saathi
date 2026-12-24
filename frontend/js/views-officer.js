@@ -299,12 +299,17 @@ export async function queue(ctx, status = "pending") {
     },
   }, soundOn ? "🔔 Sound: On" : "🔇 Sound: Off") : null;
 
+  const handoverBtn = status !== "rejected" ? h("button", { class: "btn btn-secondary", onclick: () => downloadCsv("/api/admin/export/handover.csv", "asha-saathi-shift-handover.csv") }, "Shift Handover CSV") : null;
+
   root.append(
     h("div", { class: "row", style: "justify-content:space-between;align-items:center" },
       h("div", { class: "row", style: "align-items:center;margin:0" },
         h("h1", null, status === "pending" ? "Review queue" : status === "approved" ? "Referred" : "Reviewed, not referred"),
         liveChip),
-      status === "pending" ? soundBtn : h("button", { class: "btn btn-secondary", onclick: () => downloadCsv("/api/admin/export/referrals.csv", "asha-saathi-referrals.csv") }, "Export CSV")),
+      h("div", { class: "row", style: "margin:0" },
+        status === "pending" ? soundBtn : null,
+        handoverBtn,
+        status !== "pending" ? h("button", { class: "btn btn-secondary", onclick: () => downloadCsv("/api/admin/export/referrals.csv", "asha-saathi-referrals.csv") }, "Export CSV") : null)),
     h("div", { class: "row" }, searchIn, filterRow),
     h("div", { class: "split" }, list, detail),
   );
