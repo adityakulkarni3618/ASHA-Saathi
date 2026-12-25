@@ -216,3 +216,48 @@ export function carePulse(label) {
   const iconWrap = h("span", { class: "care-pulse" }, s);
   return label ? h("span", { class: "care-badge" }, iconWrap, h("span", null, label)) : iconWrap;
 }
+
+// 05. Skeleton Handoff placeholder while async route loads
+export function skeletonPage(wide = false) {
+  return h("section", { class: "page" + (wide ? " wide" : ""), "aria-busy": "true", "aria-label": t("loading") },
+    h("div", { class: "skel skel-title" }),
+    h("div", { class: "skel-row" }, h("div", { class: "skel skel-box" }), h("div", { class: "skel skel-box" }), h("div", { class: "skel skel-box" })),
+    h("div", { class: "skel skel-card" }),
+    h("div", { class: "skel skel-card" }),
+    h("div", { class: "skel skel-card" }));
+}
+
+// 06. Button to Progress helper (prevents double clicks and shows crisp spinner)
+export async function withProgress(btn, fn) {
+  if (!btn || btn.disabled) return;
+  const spin = h("span", { class: "btn-spin", "aria-hidden": "true" });
+  const prevDisabled = btn.disabled;
+  btn.disabled = true;
+  btn.classList.add("btn-progress");
+  btn.prepend(spin);
+  try {
+    return await fn();
+  } finally {
+    spin.remove();
+    btn.classList.remove("btn-progress");
+    btn.disabled = prevDisabled;
+  }
+}
+
+// 07. Origin-Aware Menu / Dialog spring based on last pointer tap location
+if (typeof window !== "undefined" && typeof HTMLDialogElement !== "undefined") {
+  let lastTap = null;
+  window.addEventListener("pointerdown", (e) => {
+    lastTap = { x: e.clientX, y: e.clientY, at: Date.now() };
+  }, { capture: true, passive: true });
+  const origShowModal = HTMLDialogElement.prototype.showModal;
+  HTMLDialogElement.prototype.showModal = function () {
+    if (lastTap && Date.now() - lastTap.at < 800) {
+      const dx = Math.max(-220, Math.min(220, Math.round(lastTap.x - window.innerWidth / 2)));
+      const dy = Math.max(-220, Math.min(220, Math.round(lastTap.y - window.innerHeight / 2)));
+      this.style.setProperty("--dx", dx + "px");
+      this.style.setProperty("--dy", dy + "px");
+    }
+    return origShowModal.call(this);
+  };
+}

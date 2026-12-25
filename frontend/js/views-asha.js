@@ -2,7 +2,7 @@ import { api, getSession } from "./api.js";
 import { getLang, t, tIn, symptomName, SPEECH_LANG } from "./i18n.js";
 import { womenAll, womanGet, queueAll, kvGet } from "./db.js";
 import { state, registerWoman, recordVisit, recordDelivery, withdrawWoman, syncNow, retryFailed, dismissItem, prettyCode, refreshFromServer } from "./sync.js";
-import { h, field, riskTile, riskDot, reasonList, toast, confirmDialog, fmtDate, fmtAgo, codeBarcode, speakBtn, scanQrDialog, canScanQr, clear, initTabGlide, carePulse } from "./ui.js";
+import { h, field, riskTile, riskDot, reasonList, toast, confirmDialog, fmtDate, fmtAgo, codeBarcode, speakBtn, scanQrDialog, canScanQr, clear, initTabGlide, carePulse, withProgress } from "./ui.js";
 import { ALL_SYMPTOMS } from "./risk.js";
 import { parseOffline } from "./nlu.js";
 
@@ -128,18 +128,16 @@ export async function womanDetail(ctx, code) {
         ref?.outcome ? h("span", { class: "chip" }, t("outcome_" + ref.outcome)) : null)),
     ref?.decision_note ? h("p", { class: "note" }, ref.decision_note) : null,
     last ? [riskTile(last.risk, { big: true }), h("p", { class: "advice" }, t("adv_" + last.risk.advice)), reasonList(last.risk.reasons)] : h("p", { class: "empty" }, t("never_visited")),
-    canMarkArrived ? h("button", { class: "btn btn-secondary no-print", onclick: async (e) => {
-      e.currentTarget.disabled = true;
+    canMarkArrived ? h("button", { class: "btn btn-secondary no-print", onclick: (e) => withProgress(e.currentTarget, async () => {
       try {
         await api(`/api/referrals/${ref.id}/outcome`, { method: "POST", body: { outcome: "arrived", note: "Marked by ASHA" } });
         toast(t("marked_arrived"), "ok");
         await refreshFromServer();
         ctx.render();
       } catch (err) {
-        e.currentTarget.disabled = false;
         toast(err.message || t("error_generic"), "err");
       }
-    } }, t("mark_arrived")) : null,
+    }) }, t("mark_arrived")) : null,
     h("div", { class: "row no-print" },
       h("button", { class: "btn btn-primary btn-xl", onclick: () => ctx.go("/visit/" + w.code) }, t("new_visit")),
       !w.delivery_date ? h("button", { class: "btn btn-secondary", onclick: () => {
@@ -425,7 +423,7 @@ export async function visitForm(ctx, preset) {
       birthWrap),
     h("label", { class: "choice" }, h("input", { type: "checkbox", onchange: (e) => (assisted = e.target.checked) }), t("assisted_visit")),
     err,
-    h("button", { class: "btn btn-primary btn-xl", onclick: async (e) => {
+    h("button", { class: "btn btn-primary btn-xl", onclick: (e) => withProgress(e.currentTarget, async () => {
       err.textContent = "";
       if (!sel.value) { err.textContent = t("v_woman"); return; }
       const v = {
@@ -438,12 +436,11 @@ export async function visitForm(ctx, preset) {
       };
       if ((v.bp_sys === null) !== (v.bp_dia === null)) { err.textContent = t("v_bp"); return; }
       if (!inRange(v.weeks, 1, 45) || !inRange(v.postpartum_days, 0, 42) || !inRange(v.bp_sys, 50, 300) || !inRange(v.bp_dia, 30, 200) || !inRange(v.hb, 3, 18) || !inRange(v.ifa_given, 0, 360) || (v.bp_sys !== null && v.bp_dia >= v.bp_sys)) { err.textContent = t("v_range"); return; }
-      e.currentTarget.disabled = true;
       const { op, risk } = await recordVisit(sel.value, { ...v, symptoms: [...chosen], entered_via: via, readback_confirmed: true, assisted });
       ctx.lastResult = { code: sel.value, id: op.client_uuid, risk };
       if (navigator.onLine) await Promise.race([syncNow(), new Promise((r) => setTimeout(r, 2500))]);
       ctx.go("/result");
-    } }, t("save_visit")));
+    }) }, t("save_visit")));
   return root;
 }
 
@@ -484,7 +481,7 @@ export async function syncPage(ctx) {
     h("p", { class: state.online ? "ok" : "muted" }, state.online ? t("online") : t("offline")),
     h("p", { class: "muted" }, state.lastSync ? t("last_sync", { t: fmtAgo(state.lastSync) }) : t("last_sync_never")),
     h("div", { class: "row" },
-      h("button", { class: "btn btn-primary", disabled: !state.online, onclick: async () => { await syncNow(); ctx.render(); } }, t("sync_now")),
+      h("button", { class: "btn btn-primary", disabled: !state.online, onclick: (e) => withProgress(e.currentTarget, async () => { await syncNow(); ctx.render(); }) }, t("sync_now")),
       q.length ? h("button", { class: "btn btn-quiet", onclick: () => {
         const blob = new Blob([JSON.stringify({ exported_at: new Date().toISOString(), queue: q }, null, 2)], { type: "application/json" });
         const url = URL.createObjectURL(blob);

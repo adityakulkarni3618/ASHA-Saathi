@@ -1,6 +1,6 @@
 // PHC officer / admin views. English only: officers work in English; ASHAs see Marathi/Hindi.
 import { api, getSession } from "./api.js";
-import { h, clear, riskTile, reasonList, toast, confirmDialog, fmtDateTime, fmtAgo, fmtDate, initTabGlide } from "./ui.js";
+import { h, clear, riskTile, reasonList, toast, confirmDialog, fmtDateTime, fmtAgo, fmtDate, initTabGlide, withProgress } from "./ui.js";
 import { symptomName } from "./i18n.js";
 
 const timers = [];
@@ -205,12 +205,12 @@ function caseDetail(c, refresh) {
       h("h3", null, "Referral outcome"),
       h("p", { class: "muted small" }, `Current: ${OUTCOME_LABELS[c.outcome || "awaiting_arrival"]}${c.outcome_at ? " · " + fmtDateTime(c.outcome_at) : ""}`),
       h("div", { class: "row" }, outSel, outNote),
-      h("button", { class: "btn btn-secondary", onclick: async () => {
+      h("button", { class: "btn btn-secondary", onclick: (e) => withProgress(e.currentTarget, async () => {
         try {
           await api(`/api/referrals/${c.id}/outcome`, { method: "POST", body: { outcome: outSel.value, note: outNote.value } });
           toast("Outcome saved", "ok"); refresh();
-        } catch (e) { toast(e.message, "err"); }
-      } }, "Save outcome"));
+        } catch (err) { toast(err.message, "err"); }
+      }) }, "Save outcome"));
   }
 
   return h("article", { class: "case" },

@@ -195,6 +195,43 @@ button.card { cursor: pointer; min-height: 64px; } button.card:hover { border-co
 }
 .care-pulse svg { position: relative; width: 24px; height: 24px; animation: liquid-beat 2.2s ease-in-out infinite; }
 
+/* 05. Skeleton Handoff */
+@keyframes shimmer {
+  0% { background-position: -240px 0; }
+  100% { background-position: 240px 0; }
+}
+@keyframes page-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+.page-enter { animation: page-in 220ms cubic-bezier(.2,.8,.2,1); }
+.skel {
+  border-radius: 12px;
+  background: linear-gradient(90deg, #e5ece8 25%, #f3f7f5 50%, #e5ece8 75%);
+  background-size: 480px 100%;
+  animation: shimmer 1.3s ease-in-out infinite;
+}
+.skel-title { height: 32px; width: 52%; margin: .5rem 0 1rem; }
+.skel-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; margin-bottom: 1rem; }
+.skel-box { height: 64px; }
+.skel-card { height: 76px; margin-bottom: .65rem; }
+
+/* 06. Button to Progress */
+@keyframes btn-spin { to { transform: rotate(360deg); } }
+.btn-spin {
+  width: 18px; height: 18px; border-radius: 50%; flex: none;
+  border: 2.5px solid currentColor; border-right-color: transparent;
+  animation: btn-spin 650ms linear infinite;
+}
+.btn-progress { pointer-events: none; opacity: .88; }
+
+/* 07. Origin-Aware Menu / Dialog */
+@keyframes dialog-origin {
+  from { opacity: 0; transform: translate3d(var(--dx, 0px), var(--dy, 14px), 0) scale(.86); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+dialog.dialog[open] { animation: dialog-origin 240ms cubic-bezier(.22,1.25,.36,1); }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
 }
