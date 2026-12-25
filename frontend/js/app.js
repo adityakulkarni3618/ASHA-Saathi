@@ -3,7 +3,7 @@ import { LANGS, getLang, setLang, t } from "./i18n.js";
 import { kvGet, kvSet, queueAll, rawReadAll, wipe } from "./db.js";
 import { initVault, hasPinEnabled, isVaultLocked, lockVault, unlockWithPin, enablePin, disablePin, resetVaultState } from "./crypto.js";
 import { bus, state, startSync, refreshCounts, refreshFromServer, syncNow } from "./sync.js";
-import { h, clear, confirmDialog, toast } from "./ui.js";
+import { h, clear, confirmDialog, toast, initTabGlide, skeletonPage, withProgress } from "./ui.js";
 import * as A from "./views-asha.js";
 import * as O from "./views-officer.js";
 import { statusPage } from "./views-public.js";
@@ -98,13 +98,14 @@ function unlockView() {
       err.textContent = t("wrong_pin");
     }
   };
-  pinIn.addEventListener("keydown", (e) => { if (e.key === "Enter") submit(); });
+  const submitBtn = h("button", { class: "btn btn-primary btn-xl", onclick: () => withProgress(submitBtn, submit) }, t("unlock"));
+  pinIn.addEventListener("keydown", (e) => { if (e.key === "Enter") withProgress(submitBtn, submit); });
   return h("section", { class: "page login" },
     h("h1", null, "🔒 " + t("vault_locked_title")),
     h("p", { class: "muted" }, t("vault_locked_hint")),
     h("label", { class: "field" }, h("span", { class: "field-label" }, t("pin_enter")), pinIn),
     err,
-    h("button", { class: "btn btn-primary btn-xl", onclick: submit }, t("unlock")),
+    submitBtn,
     h("a", { class: "btn btn-danger btn-xl", href: "tel:108" }, t("call_108")));
 }
 function nav() {
@@ -112,9 +113,10 @@ function nav() {
   const path = location.hash.slice(1) || "/";
   if (ctx.user.role === "asha") return h("nav", { class: "bottom no-print" }, ASHA_TABS.map(([p, k]) => h("a", { href: "#" + p, class: path === p ? "on" : "" }, t(k) + (p === "/sync" && state.pending + state.failed ? ` (${state.pending + state.failed})` : ""))));
   const tabs = ctx.user.role === "admin" ? [...OFFICER_TABS, ["/outbox", "SMS outbox"], ["/simulator", "Phone Sim"], ["/admin", "Admin"]] : OFFICER_TABS;
-  return h("nav", { class: "tabs no-print" }, tabs.map(([p, label]) => h("a", { href: "#" + p, class: path === p ? "on" : "" }, label)));
+  return initTabGlide(h("nav", { class: "tabs no-print" }, tabs.map(([p, label]) => h("a", { href: "#" + p, class: path === p ? "on" : "" }, label))));
 }
-function paint(body) {
+function paint(body, isSkel = false) {
+  if (!isSkel && body?.classList && !body.classList.contains("page-enter")) body.classList.add("page-enter");
   const nodes = [header(), ctx.user ? nav() : null, h("main", { id: "main" }, body), ctx.user?.role === "asha" ? h("div", { class: "bottom-space no-print" }) : null].filter(Boolean);
   clear(root).append(...nodes);
   window.scrollTo(0, 0);
@@ -149,10 +151,11 @@ function loginView() {
       if (location.hash === "#" + target) route(); else ctx.go(target);
     } catch (e) { err.textContent = e.network ? t("voice_offline") : e.status === 429 ? e.message : t("wrong_login"); }
   };
-  p.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
+  const signInBtn = h("button", { class: "btn btn-primary btn-xl", onclick: () => withProgress(signInBtn, go) }, t("sign_in"));
+  p.addEventListener("keydown", (e) => { if (e.key === "Enter") withProgress(signInBtn, go); });
   return h("section", { class: "page login" }, h("h1", null, t("app_name")), h("p", { class: "muted" }, t("tagline")),
     h("label", { class: "field" }, h("span", { class: "field-label" }, t("username")), u), h("label", { class: "field" }, h("span", { class: "field-label" }, t("password")), p), err,
-    h("button", { class: "btn btn-primary btn-xl", onclick: go }, t("sign_in")),
+    signInBtn,
     h("p", null, h("a", { href: "#/status", class: "link" }, t("check_status_link"))));
 }
 
@@ -181,7 +184,7 @@ async function route() {
         "/admin": () => (ctx.user.role === "admin" ? O.adminView(ctx) : O.queue(ctx, "pending")) })[path];
     }
     if (!view) return ctx.go("/");
-    paint(h("p", { class: "muted pad" }, t("loading")));
+    paint(skeletonPage(!asha), true);
     const body = await view();
     if (seq === routeSeq) paint(body);
     else O.stopTimers();

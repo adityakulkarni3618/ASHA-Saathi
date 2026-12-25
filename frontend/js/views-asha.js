@@ -2,7 +2,7 @@ import { api, getSession } from "./api.js";
 import { getLang, t, tIn, symptomName, SPEECH_LANG } from "./i18n.js";
 import { womenAll, womanGet, queueAll, kvGet } from "./db.js";
 import { state, registerWoman, recordVisit, recordDelivery, withdrawWoman, syncNow, retryFailed, dismissItem, prettyCode, refreshFromServer } from "./sync.js";
-import { h, field, riskTile, riskDot, reasonList, toast, confirmDialog, fmtDate, fmtAgo, codeBarcode, speakBtn, scanQrDialog, canScanQr, clear } from "./ui.js";
+import { h, field, riskTile, riskDot, reasonList, toast, confirmDialog, fmtDate, fmtAgo, codeBarcode, speakBtn, scanQrDialog, canScanQr, clear, initTabGlide, carePulse, withProgress } from "./ui.js";
 import { ALL_SYMPTOMS } from "./risk.js";
 import { parseOffline } from "./nlu.js";
 
@@ -81,7 +81,7 @@ export async function womenList(ctx) {
     if (!m.length) list.append(h("p", { class: "empty" }, t("no_women")));
     m.forEach((w) => list.append(womanCard(w, ctx)));
   };
-  const seg = h("div", { class: "seg", role: "group" }, [["all", "filter_all"], ["attention", "filter_attention"], ["due", "filter_due"]].map(([k, lbl]) => {
+  const seg = initTabGlide(h("div", { class: "seg", role: "group" }, [["all", "filter_all"], ["attention", "filter_attention"], ["due", "filter_due"]].map(([k, lbl]) => {
     const b = h("button", { class: "seg-btn" + (filter === k ? " on" : ""), onclick: () => {
       filter = k;
       seg.querySelectorAll(".seg-btn").forEach((x) => x.classList.remove("on"));
@@ -89,11 +89,11 @@ export async function womenList(ctx) {
       draw();
     } }, t(lbl));
     return b;
-  }));
+  })));
   draw();
   return h("section", { class: "page" }, h("h1", null, t("nav_women")),
     h("div", { class: "row" },
-      h("input", { type: "search", class: "input", style: "flex:1", placeholder: t("search"), "aria-label": t("search"), oninput: (e) => { query = e.target.value; draw(); } }),
+      h("input", { type: "search", class: "input search-expand", style: "flex:1", placeholder: t("search"), "aria-label": t("search"), oninput: (e) => { query = e.target.value; draw(); } }),
       canScanQr() ? h("button", { class: "btn btn-secondary", onclick: () => scanQrDialog((code) => ctx.go("/woman/" + code)) }, t("scan_card")) : null),
     seg, list,
     h("button", { class: "btn btn-secondary", onclick: () => ctx.go("/register") }, t("register_woman")));
@@ -128,18 +128,16 @@ export async function womanDetail(ctx, code) {
         ref?.outcome ? h("span", { class: "chip" }, t("outcome_" + ref.outcome)) : null)),
     ref?.decision_note ? h("p", { class: "note" }, ref.decision_note) : null,
     last ? [riskTile(last.risk, { big: true }), h("p", { class: "advice" }, t("adv_" + last.risk.advice)), reasonList(last.risk.reasons)] : h("p", { class: "empty" }, t("never_visited")),
-    canMarkArrived ? h("button", { class: "btn btn-secondary no-print", onclick: async (e) => {
-      e.currentTarget.disabled = true;
+    canMarkArrived ? h("button", { class: "btn btn-secondary no-print", onclick: (e) => withProgress(e.currentTarget, async () => {
       try {
         await api(`/api/referrals/${ref.id}/outcome`, { method: "POST", body: { outcome: "arrived", note: "Marked by ASHA" } });
         toast(t("marked_arrived"), "ok");
         await refreshFromServer();
         ctx.render();
       } catch (err) {
-        e.currentTarget.disabled = false;
         toast(err.message || t("error_generic"), "err");
       }
-    } }, t("mark_arrived")) : null,
+    }) }, t("mark_arrived")) : null,
     h("div", { class: "row no-print" },
       h("button", { class: "btn btn-primary btn-xl", onclick: () => ctx.go("/visit/" + w.code) }, t("new_visit")),
       !w.delivery_date ? h("button", { class: "btn btn-secondary", onclick: () => {
@@ -180,7 +178,7 @@ export async function womanDetail(ctx, code) {
       h("span", { class: "muted" }, [v.bp_sys ? `BP ${v.bp_sys}/${v.bp_dia}` : null, v.hb ? `Hb ${v.hb}` : null, v.symptoms?.length ? v.symptoms.map((s) => symptomName(s)).join(", ") : null].filter(Boolean).join(" · ")),
       h("span", { class: "chip" }, (v.entered_via ? v.entered_via + " · " : "") + (v.state === "queued" ? t("queued_state") : t("sent_state")))))),
     h("button", { class: "btn btn-danger-quiet no-print", onclick: async () => {
-      if (await confirmDialog({ title: t("withdraw_title"), body: t("withdraw_body"), confirmLabel: t("withdraw_confirm"), danger: true })) {
+      if (await confirmDialog({ title: t("withdraw_title"), body: t("withdraw_body"), confirmLabel: t("withdraw_confirm"), danger: true, holdMs: 900 })) {
         await withdrawWoman(w.code); toast(t("withdraw_done"), "ok"); ctx.go("/women");
       } } }, t("withdraw")));
 }
@@ -197,8 +195,8 @@ export async function register(ctx) {
       h("h1", null, t("consent_title")), h("p", { class: "muted" }, t("consent_hint")),
       h("blockquote", { class: "script", lang: consent.language }, tIn(consent.language, "consent_script")),
       speakBtn(() => tIn(consent.language, "consent_script"), () => consent.language),
-      h("div", { class: "seg", role: "group" }, [["mr", "मराठी"], ["hi", "हिन्दी"], ["en", "English"]].map(([l, name]) =>
-        h("button", { class: "seg-btn" + (consent.language === l ? " on" : ""), onclick: () => { consent.language = l; stepConsent(); } }, name))),
+      initTabGlide(h("div", { class: "seg", role: "group" }, [["mr", "मराठी"], ["hi", "हिन्दी"], ["en", "English"]].map(([l, name]) =>
+        h("button", { class: "seg-btn" + (consent.language === l ? " on" : ""), onclick: () => { consent.language = l; stepConsent(); } }, name)))),
       h("fieldset", { class: "fieldset" }, h("legend", null, t("consent_mode")),
         ["spoken", "assisted"].map((m) => h("label", { class: "choice" }, h("input", { type: "radio", name: "mode", checked: consent.mode === m, onchange: () => (consent.mode = m) }), t("mode_" + m)))),
       h("label", { class: "choice" }, h("input", { type: "checkbox", checked: consent.agreed, onchange: (e) => (consent.agreed = e.target.checked) }), t("ack_agreed")),
@@ -244,7 +242,7 @@ export async function register(ctx) {
   };
 
   const stepDone = (op) => {
-    clear(root).append(h("h1", null, t("registered_ok")), h("p", { class: "big-name" }, op.display_name),
+    clear(root).append(h("h1", null, carePulse(t("registered_ok"))), h("p", { class: "big-name" }, op.display_name),
       h("div", { class: "card code-card" }, h("span", { class: "muted" }, t("her_code")), h("strong", { class: "code" }, prettyCode(op.code)), codeBarcode(op.code)),
       h("p", { class: "muted" }, t("code_hint", { code: op.code })),
       h("button", { class: "btn btn-primary btn-xl", onclick: () => ctx.go("/visit/" + op.code) }, t("new_visit")),
@@ -381,8 +379,8 @@ export async function visitForm(ctx, preset) {
     pncWrap.hidden = k !== "pnc";
     birthWrap.hidden = k !== "pnc";
   };
-  const typeSeg = h("div", { class: "seg", role: "group" }, [["anc", "vt_anc"], ["pnc", "vt_pnc"]].map(([k, lbl]) =>
-    h("button", { type: "button", class: "seg-btn" + (visitType === k ? " on" : ""), onclick: () => setVisitType(k) }, t(lbl))));
+  const typeSeg = initTabGlide(h("div", { class: "seg", role: "group" }, [["anc", "vt_anc"], ["pnc", "vt_pnc"]].map(([k, lbl]) =>
+    h("button", { type: "button", class: "seg-btn" + (visitType === k ? " on" : ""), onclick: () => setVisitType(k) }, t(lbl)))));
   const syncWomanVisitMode = () => {
     const w = women.find((x) => x.code === sel.value);
     if (w?.delivery_date) {
@@ -425,7 +423,7 @@ export async function visitForm(ctx, preset) {
       birthWrap),
     h("label", { class: "choice" }, h("input", { type: "checkbox", onchange: (e) => (assisted = e.target.checked) }), t("assisted_visit")),
     err,
-    h("button", { class: "btn btn-primary btn-xl", onclick: async (e) => {
+    h("button", { class: "btn btn-primary btn-xl", onclick: (e) => withProgress(e.currentTarget, async () => {
       err.textContent = "";
       if (!sel.value) { err.textContent = t("v_woman"); return; }
       const v = {
@@ -438,12 +436,11 @@ export async function visitForm(ctx, preset) {
       };
       if ((v.bp_sys === null) !== (v.bp_dia === null)) { err.textContent = t("v_bp"); return; }
       if (!inRange(v.weeks, 1, 45) || !inRange(v.postpartum_days, 0, 42) || !inRange(v.bp_sys, 50, 300) || !inRange(v.bp_dia, 30, 200) || !inRange(v.hb, 3, 18) || !inRange(v.ifa_given, 0, 360) || (v.bp_sys !== null && v.bp_dia >= v.bp_sys)) { err.textContent = t("v_range"); return; }
-      e.currentTarget.disabled = true;
       const { op, risk } = await recordVisit(sel.value, { ...v, symptoms: [...chosen], entered_via: via, readback_confirmed: true, assisted });
       ctx.lastResult = { code: sel.value, id: op.client_uuid, risk };
       if (navigator.onLine) await Promise.race([syncNow(), new Promise((r) => setTimeout(r, 2500))]);
       ctx.go("/result");
-    } }, t("save_visit")));
+    }) }, t("save_visit")));
   return root;
 }
 
@@ -469,7 +466,7 @@ export async function result(ctx) {
     } }, t("call_108")) : null,
     h("h2", null, t("why")), reasonList(risk.reasons),
     risk.needs_officer ? h("p", { class: "note" }, t("officer_review_note")) : null,
-    h("p", { class: "note" }, sent ? t("saved_sent") : t("saved_queued")),
+    h("p", { class: "note" }, carePulse(sent ? t("saved_sent") : t("saved_queued"))),
     !sent ? h("p", { class: "muted small" }, t("provisional")) : null,
     h("div", { class: "row no-print" },
       h("button", { class: "btn btn-primary btn-xl", onclick: () => ctx.go("/") }, t("next_visit")),
@@ -484,7 +481,7 @@ export async function syncPage(ctx) {
     h("p", { class: state.online ? "ok" : "muted" }, state.online ? t("online") : t("offline")),
     h("p", { class: "muted" }, state.lastSync ? t("last_sync", { t: fmtAgo(state.lastSync) }) : t("last_sync_never")),
     h("div", { class: "row" },
-      h("button", { class: "btn btn-primary", disabled: !state.online, onclick: async () => { await syncNow(); ctx.render(); } }, t("sync_now")),
+      h("button", { class: "btn btn-primary", disabled: !state.online, onclick: (e) => withProgress(e.currentTarget, async () => { await syncNow(); ctx.render(); }) }, t("sync_now")),
       q.length ? h("button", { class: "btn btn-quiet", onclick: () => {
         const blob = new Blob([JSON.stringify({ exported_at: new Date().toISOString(), queue: q }, null, 2)], { type: "application/json" });
         const url = URL.createObjectURL(blob);

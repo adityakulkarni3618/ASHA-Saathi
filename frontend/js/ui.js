@@ -113,14 +113,46 @@ export function toast(msg, kind = "") {
   setTimeout(() => el.remove(), 4200);
 }
 
-export function confirmDialog({ title, body, confirmLabel, danger = false }) {
+export function confirmDialog({ title, body, confirmLabel, danger = false, holdMs = 0 }) {
   return new Promise((resolve) => {
+    let okBtn;
+    let done = false;
+    const finish = (val) => {
+      if (done) return;
+      done = true;
+      dlg.close();
+      dlg.remove();
+      resolve(val);
+    };
+    if (holdMs > 0) {
+      let timer = 0;
+      const fillBar = h("span", { class: "hold-fill", "aria-hidden": "true" });
+      okBtn = h("button", { class: `btn btn-hold ${danger ? "btn-danger" : "btn-primary"}`, type: "button", style: `--hold-ms:${holdMs}ms` },
+        fillBar, h("span", { class: "hold-label" }, confirmLabel));
+      const startHold = () => {
+        if (done || timer) return;
+        okBtn.classList.add("holding");
+        timer = setTimeout(() => finish(true), holdMs);
+      };
+      const cancelHold = () => {
+        clearTimeout(timer);
+        timer = 0;
+        okBtn.classList.remove("holding");
+      };
+      okBtn.addEventListener("pointerdown", (e) => { if (e.button === 0 || e.pointerType !== "mouse") startHold(); });
+      ["pointerup", "pointerleave", "pointercancel"].forEach((ev) => okBtn.addEventListener(ev, cancelHold));
+      okBtn.addEventListener("keydown", (e) => { if ((e.key === " " || e.key === "Enter") && !e.repeat) startHold(); });
+      okBtn.addEventListener("keyup", cancelHold);
+    } else {
+      okBtn = h("button", { class: `btn ${danger ? "btn-danger" : "btn-primary"}`, onclick: () => finish(true) }, confirmLabel);
+    }
     const dlg = h("dialog", { class: "dialog" },
       h("h2", null, title), h("p", null, body),
+      holdMs > 0 ? h("p", { class: "muted small" }, t("hold_hint")) : null,
       h("div", { class: "row" },
-        h("button", { class: "btn btn-quiet", onclick: () => { dlg.close(); resolve(false); } }, t("cancel")),
-        h("button", { class: `btn ${danger ? "btn-danger" : "btn-primary"}`, onclick: () => { dlg.close(); resolve(true); } }, confirmLabel)));
-    dlg.addEventListener("close", () => { dlg.remove(); resolve(false); });
+        h("button", { class: "btn btn-quiet", onclick: () => finish(false) }, t("cancel")),
+        okBtn));
+    dlg.addEventListener("close", () => finish(false));
     document.body.append(dlg);
     dlg.showModal();
   });
@@ -177,3 +209,132 @@ export function speakBtn(textOrFn, langOrFn = getLang, cueKey = "watch") {
 }
 
 export const clear = (el) => { while (el.firstChild) el.removeChild(el.firstChild); return el; };
+
+// 04. Tab Pill Glide: slides a smooth GPU pill behind .on inside .seg or .tabs containers
+export function initTabGlide(container, selector = ".on") {
+  if (!container) return container;
+  const pill = document.createElement("span");
+  pill.className = "glide-pill";
+  pill.setAttribute("aria-hidden", "true");
+  container.prepend(pill);
+
+  const sync = () => {
+    const active = container.querySelector(selector);
+    if (!active || active.offsetWidth === 0) {
+      container.classList.remove("has-glide");
+      return;
+    }
+    container.style.setProperty("--gx", active.offsetLeft + "px");
+    container.style.setProperty("--gy", active.offsetTop + "px");
+    container.style.setProperty("--gw", active.offsetWidth + "px");
+    container.style.setProperty("--gh", active.offsetHeight + "px");
+    container.classList.add("has-glide");
+  };
+  container.addEventListener("click", () => requestAnimationFrame(sync));
+  if (typeof ResizeObserver !== "undefined") new ResizeObserver(sync).observe(container);
+  requestAnimationFrame(sync);
+  return container;
+}
+
+// 10. Liquid Care Pulse SVG (reassuring care-saved indicator)
+export function carePulse(label) {
+  const s = document.createElementNS(NS, "svg");
+  s.setAttribute("viewBox", "0 0 24 24");
+  s.setAttribute("aria-hidden", "true");
+  const p = document.createElementNS(NS, "path");
+  p.setAttribute("d", "M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z");
+  p.setAttribute("fill", "currentColor");
+  s.append(p);
+  const iconWrap = h("span", { class: "care-pulse" }, s);
+  return label ? h("span", { class: "care-badge" }, iconWrap, h("span", null, label)) : iconWrap;
+}
+
+// 05. Skeleton Handoff placeholder while async route loads
+export function skeletonPage(wide = false) {
+  return h("section", { class: "page" + (wide ? " wide" : ""), "aria-busy": "true", "aria-label": t("loading") },
+    h("div", { class: "skel skel-title" }),
+    h("div", { class: "skel-row" }, h("div", { class: "skel skel-box" }), h("div", { class: "skel skel-box" }), h("div", { class: "skel skel-box" })),
+    h("div", { class: "skel skel-card" }),
+    h("div", { class: "skel skel-card" }),
+    h("div", { class: "skel skel-card" }));
+}
+
+// 06. Button to Progress helper (prevents double clicks and shows crisp spinner)
+export async function withProgress(btn, fn) {
+  if (!btn || btn.disabled) return;
+  const spin = h("span", { class: "btn-spin", "aria-hidden": "true" });
+  const prevDisabled = btn.disabled;
+  btn.disabled = true;
+  btn.classList.add("btn-progress");
+  btn.prepend(spin);
+  try {
+    return await fn();
+  } finally {
+    spin.remove();
+    btn.classList.remove("btn-progress");
+    btn.disabled = prevDisabled;
+  }
+}
+
+// 07. Origin-Aware Menu / Dialog spring based on last pointer tap location
+if (typeof window !== "undefined" && typeof HTMLDialogElement !== "undefined") {
+  let lastTap = null;
+  window.addEventListener("pointerdown", (e) => {
+    lastTap = { x: e.clientX, y: e.clientY, at: Date.now() };
+  }, { capture: true, passive: true });
+  const origShowModal = HTMLDialogElement.prototype.showModal;
+  HTMLDialogElement.prototype.showModal = function () {
+    if (lastTap && Date.now() - lastTap.at < 800) {
+      const dx = Math.max(-220, Math.min(220, Math.round(lastTap.x - window.innerWidth / 2)));
+      const dy = Math.max(-220, Math.min(220, Math.round(lastTap.y - window.innerHeight / 2)));
+      this.style.setProperty("--dx", dx + "px");
+      this.style.setProperty("--dy", dy + "px");
+    }
+    return origShowModal.call(this);
+  };
+}
+
+// 03. Magnetic Button & 09. Velocity Tilt (enabled only on desktop fine-pointer devices)
+if (typeof window !== "undefined" && window.matchMedia) {
+  const canHover = window.matchMedia("(hover: hover) and (pointer: fine)").matches;
+  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (canHover && !reduced) {
+    let activeMag = null;
+    let activeTilt = null;
+    let lastX = 0, lastY = 0;
+
+    document.addEventListener("pointermove", (e) => {
+      const btn = e.target?.closest?.(".btn-primary, .btn-secondary");
+      if (activeMag && activeMag !== btn) {
+        activeMag.style.removeProperty("--mx");
+        activeMag.style.removeProperty("--my");
+      }
+      activeMag = btn || null;
+      if (btn && !btn.disabled) {
+        const r = btn.getBoundingClientRect();
+        const dx = ((e.clientX - (r.left + r.width / 2)) / Math.max(1, r.width / 2)) * 4;
+        const dy = ((e.clientY - (r.top + r.height / 2)) / Math.max(1, r.height / 2)) * 3;
+        btn.style.setProperty("--mx", dx.toFixed(1) + "px");
+        btn.style.setProperty("--my", dy.toFixed(1) + "px");
+      }
+
+      const card = e.target?.closest?.(".stat, .mini-stat");
+      if (activeTilt && activeTilt !== card) {
+        activeTilt.style.removeProperty("--rx");
+        activeTilt.style.removeProperty("--ry");
+      }
+      activeTilt = card || null;
+      if (card) {
+        const r = card.getBoundingClientRect();
+        const nx = (e.clientX - (r.left + r.width / 2)) / Math.max(1, r.width / 2);
+        const ny = (e.clientY - (r.top + r.height / 2)) / Math.max(1, r.height / 2);
+        const vx = Math.max(-1.5, Math.min(1.5, (e.clientX - lastX) * 0.08));
+        const vy = Math.max(-1.5, Math.min(1.5, (e.clientY - lastY) * 0.08));
+        card.style.setProperty("--ry", Math.max(-4.5, Math.min(4.5, nx * 3.5 + vx)).toFixed(2) + "deg");
+        card.style.setProperty("--rx", Math.max(-4.5, Math.min(4.5, -ny * 3.5 - vy)).toFixed(2) + "deg");
+      }
+      lastX = e.clientX;
+      lastY = e.clientY;
+    }, { passive: true });
+  }
+}
