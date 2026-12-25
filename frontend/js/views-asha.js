@@ -178,7 +178,7 @@ export async function womanDetail(ctx, code) {
       h("span", { class: "muted" }, [v.bp_sys ? `BP ${v.bp_sys}/${v.bp_dia}` : null, v.hb ? `Hb ${v.hb}` : null, v.symptoms?.length ? v.symptoms.map((s) => symptomName(s)).join(", ") : null].filter(Boolean).join(" · ")),
       h("span", { class: "chip" }, (v.entered_via ? v.entered_via + " · " : "") + (v.state === "queued" ? t("queued_state") : t("sent_state")))))),
     h("button", { class: "btn btn-danger-quiet no-print", onclick: async () => {
-      if (await confirmDialog({ title: t("withdraw_title"), body: t("withdraw_body"), confirmLabel: t("withdraw_confirm"), danger: true })) {
+      if (await confirmDialog({ title: t("withdraw_title"), body: t("withdraw_body"), confirmLabel: t("withdraw_confirm"), danger: true, holdMs: 900 })) {
         await withdrawWoman(w.code); toast(t("withdraw_done"), "ok"); ctx.go("/women");
       } } }, t("withdraw")));
 }

@@ -24,7 +24,7 @@ export function statusPage(ctx) {
   const doWithdraw = async () => {
     wMsg.textContent = "";
     if (!input.value.trim() || !wPhone.value.trim()) { wMsg.textContent = t("pub_withdraw_fail"); return; }
-    if (!(await confirmDialog({ title: t("withdraw_title"), body: t("withdraw_body"), confirmLabel: t("withdraw_confirm"), danger: true }))) return;
+    if (!(await confirmDialog({ title: t("withdraw_title"), body: t("withdraw_body"), confirmLabel: t("withdraw_confirm"), danger: true, holdMs: 900 }))) return;
     try {
       await api("/api/public/withdraw", { method: "POST", body: { code: input.value.trim(), phone: wPhone.value.trim() }, auth: false });
       clear(out);

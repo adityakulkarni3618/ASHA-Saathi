@@ -74,6 +74,7 @@ const S = {
     birth_weight: "Newborn birth weight (kg, optional)", birth_weight_hint: "Normal >= 2.5 kg · Low < 2.5 kg",
     delivery_saved: "Delivery recorded. Switched to 42-day postnatal HBNC schedule.",
     delivered_chip: "Delivered: {d}", lbw_chip: "Low birth weight: {w} kg", wt_chip: "Birth wt: {w} kg", v_weight: "Birth weight must be 0.4–6.5 kg.",
+    hold_hint: "Press & hold 1s to erase",
   },
   mr: {
     app_name: "आशा साथी", tagline: "प्रत्येक गरोदर महिलेसाठी तपासणीचा साथी",
@@ -149,6 +150,7 @@ const S = {
     birth_weight: "बाळाचे वजन (किलो, ऐच्छिक)", birth_weight_hint: "सामान्य >= 2.5 किलो · कमी < 2.5 किलो",
     delivery_saved: "प्रसूती नोंदवली. आता 42 दिवसांची HBNC/PNC तपासणी लागू झाली.",
     delivered_chip: "प्रसूती: {d}", lbw_chip: "कमी वजन: {w} kg", wt_chip: "जन्म वजन: {w} kg", v_weight: "वजन 0.4 ते 6.5 किलो असावे.",
+    hold_hint: "पुसण्यासाठी 1 सेकंद दाबून धरा",
   },
   hi: {
     app_name: "आशा साथी", tagline: "हर गर्भवती महिला के लिए जाँच का साथी",
@@ -224,6 +226,7 @@ const S = {
     birth_weight: "शिशु का जन्म वज़न (किलो, वैकल्पिक)", birth_weight_hint: "सामान्य >= 2.5 किलो · कम < 2.5 किलो",
     delivery_saved: "प्रसव दर्ज हुआ। अब 42 दिन की HBNC/PNC जाँच लागू हो गई है।",
     delivered_chip: "प्रसव: {d}", lbw_chip: "कम वज़न: {w} kg", wt_chip: "जन्म वज़न: {w} kg", v_weight: "वज़न 0.4–6.5 किलो होना चाहिए।",
+    hold_hint: "मिटाने के लिए 1 सेकंड दबाए रखें",
   },
 };
 

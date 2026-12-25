@@ -113,14 +113,46 @@ export function toast(msg, kind = "") {
   setTimeout(() => el.remove(), 4200);
 }
 
-export function confirmDialog({ title, body, confirmLabel, danger = false }) {
+export function confirmDialog({ title, body, confirmLabel, danger = false, holdMs = 0 }) {
   return new Promise((resolve) => {
+    let okBtn;
+    let done = false;
+    const finish = (val) => {
+      if (done) return;
+      done = true;
+      dlg.close();
+      dlg.remove();
+      resolve(val);
+    };
+    if (holdMs > 0) {
+      let timer = 0;
+      const fillBar = h("span", { class: "hold-fill", "aria-hidden": "true" });
+      okBtn = h("button", { class: `btn btn-hold ${danger ? "btn-danger" : "btn-primary"}`, type: "button", style: `--hold-ms:${holdMs}ms` },
+        fillBar, h("span", { class: "hold-label" }, confirmLabel));
+      const startHold = () => {
+        if (done || timer) return;
+        okBtn.classList.add("holding");
+        timer = setTimeout(() => finish(true), holdMs);
+      };
+      const cancelHold = () => {
+        clearTimeout(timer);
+        timer = 0;
+        okBtn.classList.remove("holding");
+      };
+      okBtn.addEventListener("pointerdown", (e) => { if (e.button === 0 || e.pointerType !== "mouse") startHold(); });
+      ["pointerup", "pointerleave", "pointercancel"].forEach((ev) => okBtn.addEventListener(ev, cancelHold));
+      okBtn.addEventListener("keydown", (e) => { if ((e.key === " " || e.key === "Enter") && !e.repeat) startHold(); });
+      okBtn.addEventListener("keyup", cancelHold);
+    } else {
+      okBtn = h("button", { class: `btn ${danger ? "btn-danger" : "btn-primary"}`, onclick: () => finish(true) }, confirmLabel);
+    }
     const dlg = h("dialog", { class: "dialog" },
       h("h2", null, title), h("p", null, body),
+      holdMs > 0 ? h("p", { class: "muted small" }, t("hold_hint")) : null,
       h("div", { class: "row" },
-        h("button", { class: "btn btn-quiet", onclick: () => { dlg.close(); resolve(false); } }, t("cancel")),
-        h("button", { class: `btn ${danger ? "btn-danger" : "btn-primary"}`, onclick: () => { dlg.close(); resolve(true); } }, confirmLabel)));
-    dlg.addEventListener("close", () => { dlg.remove(); resolve(false); });
+        h("button", { class: "btn btn-quiet", onclick: () => finish(false) }, t("cancel")),
+        okBtn));
+    dlg.addEventListener("close", () => finish(false));
     document.body.append(dlg);
     dlg.showModal();
   });
