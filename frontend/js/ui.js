@@ -177,3 +177,42 @@ export function speakBtn(textOrFn, langOrFn = getLang, cueKey = "watch") {
 }
 
 export const clear = (el) => { while (el.firstChild) el.removeChild(el.firstChild); return el; };
+
+// 04. Tab Pill Glide: slides a smooth GPU pill behind .on inside .seg or .tabs containers
+export function initTabGlide(container, selector = ".on") {
+  if (!container) return container;
+  const pill = document.createElement("span");
+  pill.className = "glide-pill";
+  pill.setAttribute("aria-hidden", "true");
+  container.prepend(pill);
+
+  const sync = () => {
+    const active = container.querySelector(selector);
+    if (!active || active.offsetWidth === 0) {
+      container.classList.remove("has-glide");
+      return;
+    }
+    container.style.setProperty("--gx", active.offsetLeft + "px");
+    container.style.setProperty("--gy", active.offsetTop + "px");
+    container.style.setProperty("--gw", active.offsetWidth + "px");
+    container.style.setProperty("--gh", active.offsetHeight + "px");
+    container.classList.add("has-glide");
+  };
+  container.addEventListener("click", () => requestAnimationFrame(sync));
+  if (typeof ResizeObserver !== "undefined") new ResizeObserver(sync).observe(container);
+  requestAnimationFrame(sync);
+  return container;
+}
+
+// 10. Liquid Care Pulse SVG (reassuring care-saved indicator)
+export function carePulse(label) {
+  const s = document.createElementNS(NS, "svg");
+  s.setAttribute("viewBox", "0 0 24 24");
+  s.setAttribute("aria-hidden", "true");
+  const p = document.createElementNS(NS, "path");
+  p.setAttribute("d", "M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z");
+  p.setAttribute("fill", "currentColor");
+  s.append(p);
+  const iconWrap = h("span", { class: "care-pulse" }, s);
+  return label ? h("span", { class: "care-badge" }, iconWrap, h("span", null, label)) : iconWrap;
+}

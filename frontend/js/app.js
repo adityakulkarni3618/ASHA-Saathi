@@ -3,7 +3,7 @@ import { LANGS, getLang, setLang, t } from "./i18n.js";
 import { kvGet, kvSet, queueAll, rawReadAll, wipe } from "./db.js";
 import { initVault, hasPinEnabled, isVaultLocked, lockVault, unlockWithPin, enablePin, disablePin, resetVaultState } from "./crypto.js";
 import { bus, state, startSync, refreshCounts, refreshFromServer, syncNow } from "./sync.js";
-import { h, clear, confirmDialog, toast } from "./ui.js";
+import { h, clear, confirmDialog, toast, initTabGlide } from "./ui.js";
 import * as A from "./views-asha.js";
 import * as O from "./views-officer.js";
 import { statusPage } from "./views-public.js";
@@ -112,7 +112,7 @@ function nav() {
   const path = location.hash.slice(1) || "/";
   if (ctx.user.role === "asha") return h("nav", { class: "bottom no-print" }, ASHA_TABS.map(([p, k]) => h("a", { href: "#" + p, class: path === p ? "on" : "" }, t(k) + (p === "/sync" && state.pending + state.failed ? ` (${state.pending + state.failed})` : ""))));
   const tabs = ctx.user.role === "admin" ? [...OFFICER_TABS, ["/outbox", "SMS outbox"], ["/simulator", "Phone Sim"], ["/admin", "Admin"]] : OFFICER_TABS;
-  return h("nav", { class: "tabs no-print" }, tabs.map(([p, label]) => h("a", { href: "#" + p, class: path === p ? "on" : "" }, label)));
+  return initTabGlide(h("nav", { class: "tabs no-print" }, tabs.map(([p, label]) => h("a", { href: "#" + p, class: path === p ? "on" : "" }, label))));
 }
 function paint(body) {
   const nodes = [header(), ctx.user ? nav() : null, h("main", { id: "main" }, body), ctx.user?.role === "asha" ? h("div", { class: "bottom-space no-print" }) : null].filter(Boolean);

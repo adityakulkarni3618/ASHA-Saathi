@@ -1,6 +1,6 @@
 // PHC officer / admin views. English only: officers work in English; ASHAs see Marathi/Hindi.
 import { api, getSession } from "./api.js";
-import { h, clear, riskTile, reasonList, toast, confirmDialog, fmtDateTime, fmtAgo, fmtDate } from "./ui.js";
+import { h, clear, riskTile, reasonList, toast, confirmDialog, fmtDateTime, fmtAgo, fmtDate, initTabGlide } from "./ui.js";
 import { symptomName } from "./i18n.js";
 
 const timers = [];
@@ -278,13 +278,13 @@ export async function queue(ctx, status = "pending") {
     draw(); show();
   }
 
-  const searchIn = h("input", { type: "search", class: "input", placeholder: "Filter by name, code, village, or ASHA", oninput: (e) => { query = e.target.value; draw(); } });
-  const filterRow = status === "pending" ? h("div", { class: "seg" }, [["all", "All"], ["critical", "Critical"], ["escalated", "Escalated"]].map(([k, lbl]) => {
+  const searchIn = h("input", { type: "search", class: "input search-expand officer-search", placeholder: "Filter by name, code, village, or ASHA", oninput: (e) => { query = e.target.value; draw(); } });
+  const filterRow = status === "pending" ? initTabGlide(h("div", { class: "seg" }, [["all", "All"], ["critical", "Critical"], ["escalated", "Escalated"]].map(([k, lbl]) => {
     const b = h("button", { class: "seg-btn" + (filter === k ? " on" : ""), onclick: () => {
       filter = k; filterRow.querySelectorAll(".seg-btn").forEach((x) => x.classList.remove("on")); b.classList.add("on"); draw();
     } }, lbl);
     return b;
-  })) : null;
+  }))) : null;
 
   const liveChip = status === "pending" ? h("span", { class: "chip" }, "Connecting…") : null;
   let soundOn = localStorage.getItem("officer_sound") !== "off";
