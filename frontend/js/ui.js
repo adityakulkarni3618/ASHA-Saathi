@@ -293,3 +293,48 @@ if (typeof window !== "undefined" && typeof HTMLDialogElement !== "undefined") {
     return origShowModal.call(this);
   };
 }
+
+// 03. Magnetic Button & 09. Velocity Tilt (enabled only on desktop fine-pointer devices)
+if (typeof window !== "undefined" && window.matchMedia) {
+  const canHover = window.matchMedia("(hover: hover) and (pointer: fine)").matches;
+  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (canHover && !reduced) {
+    let activeMag = null;
+    let activeTilt = null;
+    let lastX = 0, lastY = 0;
+
+    document.addEventListener("pointermove", (e) => {
+      const btn = e.target?.closest?.(".btn-primary, .btn-secondary");
+      if (activeMag && activeMag !== btn) {
+        activeMag.style.removeProperty("--mx");
+        activeMag.style.removeProperty("--my");
+      }
+      activeMag = btn || null;
+      if (btn && !btn.disabled) {
+        const r = btn.getBoundingClientRect();
+        const dx = ((e.clientX - (r.left + r.width / 2)) / Math.max(1, r.width / 2)) * 4;
+        const dy = ((e.clientY - (r.top + r.height / 2)) / Math.max(1, r.height / 2)) * 3;
+        btn.style.setProperty("--mx", dx.toFixed(1) + "px");
+        btn.style.setProperty("--my", dy.toFixed(1) + "px");
+      }
+
+      const card = e.target?.closest?.(".stat, .mini-stat");
+      if (activeTilt && activeTilt !== card) {
+        activeTilt.style.removeProperty("--rx");
+        activeTilt.style.removeProperty("--ry");
+      }
+      activeTilt = card || null;
+      if (card) {
+        const r = card.getBoundingClientRect();
+        const nx = (e.clientX - (r.left + r.width / 2)) / Math.max(1, r.width / 2);
+        const ny = (e.clientY - (r.top + r.height / 2)) / Math.max(1, r.height / 2);
+        const vx = Math.max(-1.5, Math.min(1.5, (e.clientX - lastX) * 0.08));
+        const vy = Math.max(-1.5, Math.min(1.5, (e.clientY - lastY) * 0.08));
+        card.style.setProperty("--ry", Math.max(-4.5, Math.min(4.5, nx * 3.5 + vx)).toFixed(2) + "deg");
+        card.style.setProperty("--rx", Math.max(-4.5, Math.min(4.5, -ny * 3.5 - vy)).toFixed(2) + "deg");
+      }
+      lastX = e.clientX;
+      lastY = e.clientY;
+    }, { passive: true });
+  }
+}

@@ -145,15 +145,24 @@ def main():
             page.click("button:has-text('Save visit')")
             page.wait_for_selector("text=Low risk")
             page.wait_for_selector("text=Sent to the PHC")
+            assert page.locator(".care-pulse").count() >= 1, "Liquid Care Pulse should appear on saved result"
 
             # Verify rolled-up preventive care + LBW chips on woman profile
             page.click("button:has-text('Back to home')")
             page.click("a[href='#/women']")
+            assert page.locator(".seg.has-glide .glide-pill").count() >= 1, "Tab Pill Glide should be active on filter bar"
             page.click("button.woman-card:has-text('KavyaE2E')")
             page.wait_for_selector("text=IFA: 30 tabs")
             page.wait_for_selector("text=Td: Td-1")
             page.wait_for_selector("text=BCG, OPV-0")
             page.wait_for_selector("text=Low birth weight: 2.4 kg")
+
+            # Hold-to-confirm safety guard: quick click must NOT erase data; Cancel exits safely
+            page.click("button:has-text('Take back permission')")
+            page.wait_for_selector("button.btn-hold")
+            page.click("button.btn-hold")
+            assert page.locator("dialog[open]").count() == 1, "Single tap must not trigger hold-to-confirm erasure"
+            page.click("dialog button:has-text('Cancel')")
 
             # 2. Officer flow: Live SSE stream + referral approval + outcome + audit verify + PHC stats
             ctx_off = browser.new_context()

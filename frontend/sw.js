@@ -1,7 +1,7 @@
 // App-shell cache so the app opens with no network. API calls are never cached here:
 // health data stays out of the browser cache (the app keeps its own offline copy in IndexedDB,
 // which is wiped on sign-out).
-const CACHE = "asha-saathi-v10";
+const CACHE = "asha-saathi-v11";
 const SHELL = ["/", "/index.html", "/manifest.webmanifest", "/css/app.css", "/icons/icon-192.png", "/icons/icon-512.png",
   "/audio/low.wav", "/audio/watch.wav", "/audio/high.wav", "/audio/uncertain.wav",
   "/js/app.js", "/js/api.js", "/js/crypto.js", "/js/db.js", "/js/sync.js", "/js/risk.js", "/js/nlu.js", "/js/qr.js", "/js/i18n.js", "/js/ui.js",

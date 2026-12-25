@@ -244,6 +244,22 @@ dialog.dialog[open] { animation: dialog-origin 240ms cubic-bezier(.22,1.25,.36,1
 }
 .btn-hold .hold-label { position: relative; z-index: 1; }
 
+/* 03. Magnetic Button & 09. Velocity Tilt (desktop fine pointer only) */
+@media (hover: hover) and (pointer: fine) {
+  .btn-primary, .btn-secondary {
+    transform: translate3d(var(--mx, 0px), var(--my, 0px), 0);
+  }
+  .btn-primary:active:not(:disabled), .btn-secondary:active:not(:disabled) {
+    transform: translate3d(0, 0, 0) scale(.97);
+  }
+  .stat, .mini-stat {
+    transform: perspective(650px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg));
+    transition: transform 220ms cubic-bezier(.2,.8,.2,1), box-shadow 200ms ease;
+    will-change: transform;
+  }
+  .stat:hover, .mini-stat:hover { box-shadow: 0 8px 22px rgba(11,93,81,.1); }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
 }
