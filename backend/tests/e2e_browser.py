@@ -150,7 +150,7 @@ def main():
             # Verify rolled-up preventive care + LBW chips on woman profile
             page.click("button:has-text('Back to home')")
             page.click("a[href='#/women']")
-            assert page.locator(".seg.has-glide .glide-pill").count() >= 1, "Tab Pill Glide should be active on filter bar"
+            page.wait_for_selector(".seg.has-glide .glide-pill")
             page.click("button.woman-card:has-text('KavyaE2E')")
             page.wait_for_selector("text=IFA: 30 tabs")
             page.wait_for_selector("text=Td: Td-1")
