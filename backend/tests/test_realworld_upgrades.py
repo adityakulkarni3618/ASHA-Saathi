@@ -569,6 +569,82 @@ def test_visit_notes_privacy_and_preflight_sqlite_warning(client, asha, officer,
     assert set(pf["adapters"]) == {"sms", "phc", "abdm"}
 
 
+def test_session_revocation_backoff_delta_sync_and_cron(client, asha, officer, admin, db, monkeypatch):
+    from datetime import timedelta
+    from app import services
+    from app.config import get_settings
+    from app.db import utcnow
+    from app.integrations import sms_gateway
+    from app.models import SmsMessage
+
+    # 1. Remote session revocation via Admin revoke and self logout-all
+    me = client.get("/api/auth/me", headers=asha)
+    assert me.status_code == 200
+    uid = me.json()["id"]
+    rev = client.post(f"/api/admin/users/{uid}/revoke", headers=admin)
+    assert rev.status_code == 200
+    assert client.get("/api/auth/me", headers=asha).status_code == 401
+
+    login2 = client.post("/api/auth/login", json={"username": "asha1", "password": "demo1234"}).json()
+    h2 = {"Authorization": f"Bearer {login2['token']}"}
+    assert client.get("/api/auth/me", headers=h2).status_code == 200
+    out_all = client.post("/api/auth/logout-all", headers=h2)
+    assert out_all.status_code == 200 and out_all.json()["token"] != login2["token"]
+    assert client.get("/api/auth/me", headers=h2).status_code == 401
+    h3 = {"Authorization": f"Bearer {out_all.json()['token']}"}
+    assert client.get("/api/auth/me", headers=h3).status_code == 200
+
+    # 2. SMS outbox exponential backoff skips premature retry until next_retry_at
+    calls = {"n": 0, "fail": True}
+
+    def _mock_send(to, body):
+        calls["n"] += 1
+        if calls["fail"]:
+            return False, None, "Gateway timeout"
+        return True, "mock-recovered", None
+
+    monkeypatch.setattr(sms_gateway, "send_with_receipt", _mock_send)
+    services.queue_sms(db, "9876543210", "Backoff test", "test", "subj")
+    db.commit()
+    assert services.dispatch_outbox(db) == 0
+    calls_after_tick1 = calls["n"]
+    msg = db.execute(select(SmsMessage).where(SmsMessage.purpose == "test")).scalar_one()
+    assert msg.attempts == 1 and msg.status == "queued" and msg.next_retry_at is not None
+
+    # Immediate second tick does not burn attempts while inside backoff window
+    assert services.dispatch_outbox(db) == 0
+    assert calls["n"] == calls_after_tick1
+    msg.next_retry_at = utcnow() - timedelta(seconds=5)
+    db.commit()
+    calls["fail"] = False
+    assert services.dispatch_outbox(db) == 1
+    db.refresh(msg)
+    assert msg.status == "sent" and msg.next_retry_at is None and msg.provider_ref == "mock-recovered"
+
+    # 3. Incremental delta sync (?since=) + SLA cron webhook + paginated endpoints
+    b0 = client.get("/api/bootstrap", headers=h3).json()
+    assert b0["incremental"] is False and b0["server_time"]
+    reg_d = sync(client, h3, woman_op(code="DVTA2345", name="DeltaWoman"))
+    dcode = reg_d[0]["data"]["code"]
+    sync(client, h3, visit_op(dcode, bp_sys=155, bp_dia=100, symptoms=["severe_headache"]))
+
+    b1 = client.get(f"/api/bootstrap?since={b0['server_time']}", headers=h3).json()
+    assert b1["incremental"] is True
+    assert dcode in b1["active_codes"]
+    assert any(w["code"] == dcode for w in b1["women"])
+
+    assert len(client.get("/api/referrals?status=pending&limit=1&offset=0", headers=officer).json()) <= 1
+    st = client.get("/api/stats", headers=officer).json()
+    assert "sla_compliance_pct" in st and "visits_7d_by_channel" in st
+    phc_st = client.get("/api/stats/phcs", headers=officer).json()
+    assert len(phc_st) >= 1 and "arrived_or_treated" in phc_st[0]
+
+    assert client.post("/api/sla/cron", headers={"X-Webhook-Secret": "wrong"}).status_code == 401
+    cron = client.post("/api/sla/cron", headers={"X-Webhook-Secret": get_settings().sms_webhook_secret})
+    assert cron.status_code == 200 and "escalated" in cron.json() and "sms_sent" in cron.json()
+
+
+
 
 
 
