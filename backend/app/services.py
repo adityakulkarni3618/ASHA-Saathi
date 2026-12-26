@@ -87,7 +87,7 @@ def visit_view(v: Visit) -> dict:
         "visit_type": v.visit_type, "postpartum_days": v.postpartum_days, "weeks": v.weeks,
         "bp_sys": v.bp_sys, "bp_dia": v.bp_dia, "hb": v.hb, "symptoms": v.symptoms,
         "ifa_given": v.ifa_given, "td_dose": v.td_dose, "calcium_given": bool(v.calcium_given),
-        "birth_doses_given": v.birth_doses_given or [],
+        "birth_doses_given": v.birth_doses_given or [], "notes": v.notes or "",
         "entered_via": v.entered_via, "assisted": v.assisted,
         "risk": {"level": v.risk_level, "score": v.risk_score, "confidence": v.confidence, "uncertain": v.uncertain,
                  "critical": v.critical, "advice": v.advice, "reasons": v.reasons, "version": v.engine_version},
@@ -360,6 +360,7 @@ def record_visit(db: Session, actor: User, op: dict) -> tuple[Visit, bool]:
     td_dose = op.get("td_dose") if op.get("td_dose") in ("td1", "td2", "booster") else None
     calcium_given = bool(op.get("calcium_given", False))
     birth_doses_given = sorted({d for d in (op.get("birth_doses_given") or []) if d in ("bcg", "opv0", "hepb")})
+    notes = str(op.get("notes") or "").strip()[:500]
 
     v = Visit(
         client_uuid=op["client_uuid"], woman_id=woman.id, asha_id=actor.id, visit_date=visit_date, captured_at=captured,
@@ -367,6 +368,7 @@ def record_visit(db: Session, actor: User, op: dict) -> tuple[Visit, bool]:
         weeks=weeks, bp_sys=sys_, bp_dia=dia, hb=hb, symptoms=sorted(set(symptoms)), entered_via=via,
         readback_confirmed=readback, assisted=bool(op.get("assisted")),
         ifa_given=ifa_given, td_dose=td_dose, calcium_given=calcium_given, birth_doses_given=birth_doses_given,
+        notes=notes,
         risk_level=a.level, risk_score=a.score,
         confidence=a.confidence, uncertain=a.uncertain, critical=a.critical, reasons=a.reasons, advice=a.advice,
         engine_version=a.version + ("+model" if prob is not None else ""),

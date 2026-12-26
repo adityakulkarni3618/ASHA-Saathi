@@ -1,6 +1,6 @@
 import { api } from "./api.js";
 import { t, getLang } from "./i18n.js";
-import { h, clear, confirmDialog, fmtDateTime, speakBtn, scanQrDialog, canScanQr, toast } from "./ui.js";
+import { h, clear, confirmDialog, fmtDateTime, speakBtn, scanQrDialog, canScanQr, toast, withProgress } from "./ui.js";
 
 export function statusPage(ctx) {
   const out = h("div", { class: "card status-out", "aria-live": "polite" });
@@ -39,14 +39,14 @@ export function statusPage(ctx) {
     h("h1", null, t("status_title")),
     h("label", { class: "field" }, h("span", { class: "field-label" }, t("status_enter")),
       h("div", { class: "row" }, input, canScanQr() ? h("button", { type: "button", class: "btn btn-secondary", onclick: () => scanQrDialog((code) => { input.value = code; check(); }) }, t("scan_card")) : null)),
-    h("button", { class: "btn btn-primary btn-xl", onclick: check }, t("status_check")),
+    h("button", { type: "button", class: "btn btn-primary btn-xl", onclick: (e) => withProgress(e.currentTarget, check) }, t("status_check")),
     out,
     h("p", { class: "muted small" }, t("status_sms")),
     h("details", { class: "card", style: "display:block;margin-top:1.2rem" },
-      h("summary", { style: "font-weight:700;cursor:pointer" }, t("pub_withdraw_title")),
+      h("summary", { class: "btn-summary" }, t("pub_withdraw_title")),
       h("p", { class: "muted small", style: "margin-top:.6rem" }, t("pub_withdraw_hint")),
       h("label", { class: "field" }, h("span", { class: "field-label" }, t("phone")), wPhone),
       wMsg,
-      h("button", { class: "btn btn-danger-quiet", style: "margin-top:.4rem", onclick: doWithdraw }, t("pub_withdraw_btn"))),
-    h("button", { class: "btn btn-quiet", style: "margin-top:1rem", onclick: () => ctx.go("/") }, "‹ " + t("back")));
+      h("button", { type: "button", class: "btn btn-danger-quiet", style: "margin-top:.4rem", onclick: doWithdraw }, t("pub_withdraw_btn"))),
+    h("button", { type: "button", class: "btn btn-quiet", style: "margin-top:1rem", onclick: () => ctx.go("/") }, "‹ " + t("back")));
 }

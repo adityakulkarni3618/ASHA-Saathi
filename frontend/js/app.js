@@ -3,16 +3,32 @@ import { LANGS, getLang, setLang, t } from "./i18n.js";
 import { kvGet, kvSet, queueAll, rawReadAll, wipe } from "./db.js";
 import { initVault, hasPinEnabled, isVaultLocked, lockVault, unlockWithPin, enablePin, disablePin, resetVaultState } from "./crypto.js";
 import { bus, state, startSync, refreshCounts, refreshFromServer, syncNow } from "./sync.js";
-import { h, clear, confirmDialog, toast, initTabGlide, skeletonPage, withProgress } from "./ui.js";
+import { h, clear, confirmDialog, toast, initTabGlide, skeletonPage, withProgress, playBiometricSequence, uiIcon, ashaHeroVector } from "./ui.js";
 import * as A from "./views-asha.js";
 import * as O from "./views-officer.js";
 import { statusPage } from "./views-public.js";
+import { hasPlatformBiometric, enrollPasskey, verifyPasskey } from "./webauthn.js";
 
 const root = document.getElementById("app");
 const ctx = { user: null, lastResult: null, installPrompt: null, go: (p) => { location.hash = "#" + p; }, render: () => route() };
 
 const OFFICER_TABS = [["/queue", "Review queue"], ["/referred", "Referred"], ["/reviewed", "Reviewed"], ["/watch", "Watchlist"], ["/audit", "Audit"], ["/stats", "Stats"]];
 const ASHA_TABS = [["/", "nav_home"], ["/women", "nav_women"], ["/sync", "nav_sync"]];
+
+function getTheme() {
+  const saved = typeof localStorage !== "undefined" && localStorage.getItem("theme");
+  if (saved === "dark" || saved === "light") return saved;
+  return typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+}
+function applyTheme(mode) {
+  const m = mode === "dark" ? "dark" : "light";
+  document.documentElement.dataset.theme = m;
+  try { localStorage.setItem("theme", m); } catch {}
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute("content", m === "dark" ? "#0e2226" : "#0b5d51");
+  return m;
+}
+applyTheme(getTheme());
 
 // ------------------------------------------------------------------------------------- shell
 function chip() {
@@ -30,15 +46,118 @@ function openPasswordDialog() {
     h("label", { class: "field" }, h("span", { class: "field-label" }, t("pw_new")), nw),
     err,
     h("div", { class: "row" },
-      h("button", { class: "btn btn-quiet", onclick: () => dlg.close() }, t("cancel")),
-      h("button", { class: "btn btn-primary", onclick: async () => {
+      h("button", { type: "button", class: "btn btn-quiet", onclick: () => { dlg.close(); dlg.remove(); } }, t("cancel")),
+      h("button", { type: "button", class: "btn btn-primary", onclick: (e) => withProgress(e.currentTarget, async () => {
         err.textContent = "";
         if (nw.value.length < 8) { err.textContent = t("pw_new"); return; }
         try {
           await api("/api/auth/password", { method: "POST", body: { current_password: cur.value, new_password: nw.value } });
-          dlg.close(); toast(t("pw_saved"), "ok");
-        } catch (e) { err.textContent = e.message; }
-      } }, t("save"))));
+          dlg.close(); dlg.remove(); toast(t("pw_saved"), "ok");
+        } catch (errRes) { err.textContent = errRes.message; }
+      }) }, t("save"))));
+  dlg.addEventListener("close", () => dlg.remove());
+  document.body.append(dlg);
+  dlg.showModal();
+}
+
+async function openProfileDialog() {
+  const u = ctx.user;
+  if (!u) return;
+  const bioPaired = await kvGet("bio_pairing").catch(() => null);
+  const roleKey = u.role === "asha" ? "role_asha" : (u.role === "officer" ? "role_officer" : "role_admin");
+  const initial = (u.full_name || u.username || "?").trim().charAt(0).toUpperCase();
+  const langSelect = h("select", {
+    class: "input",
+    "aria-label": t("lang_label"),
+    onchange: async (e) => {
+      const lang = e.target.value;
+      setLang(lang);
+      if (navigator.onLine) {
+        try {
+          ctx.user = await api("/api/auth/profile", { method: "PATCH", body: { language: lang } });
+          const cur = await getSession();
+          if (cur) await saveSession({ ...cur, user: ctx.user });
+        } catch {}
+      }
+      toast(t("profile_saved"), "ok");
+      dlg.close();
+      dlg.remove();
+      route();
+    },
+  }, LANGS.map(([k, l]) => h("option", { value: k, selected: (u.language || getLang()) === k }, l)));
+
+  const enrollFaceFromProfile = async () => {
+    dlg.close();
+    dlg.remove();
+    const res = await playBiometricSequence({
+      realFace: true,
+      onFaceCaptured: async (vectors) => {
+        const cur = await getSession();
+        const prev = await kvGet("bio_pairing").catch(() => null);
+        const keepPasskey = prev?.user?.id === cur?.user?.id ? prev?.passkeyId : null;
+        if (cur?.token && cur?.user) await kvSet("bio_pairing", { ...cur, faceVecs: vectors, ...(keepPasskey ? { passkeyId: keepPasskey } : {}) });
+      },
+    });
+    if (res?.ok) {
+      toast(t("bio_enrolled_ok"), "ok");
+    } else if (res?.reason !== "cancelled") {
+      const msgKey = res?.reason === "cam_denied" ? "bio_cam_denied" : (res?.reason === "cam_unavailable" ? "bio_cam_unavail" : "bio_no_face");
+      toast(t(msgKey), "err");
+    }
+    openProfileDialog();
+  };
+
+  const enrollPasskeyFromProfile = async () => {
+    const pk = await enrollPasskey(u);
+    if (pk.ok) {
+      const cur = await getSession();
+      const prev = await kvGet("bio_pairing").catch(() => null);
+      const keepVecs = prev?.user?.id === u.id ? prev?.faceVecs : null;
+      if (cur?.token && cur?.user) {
+        await kvSet("bio_pairing", { ...cur, passkeyId: pk.credentialId, ...(keepVecs ? { faceVecs: keepVecs } : {}) });
+      }
+      toast(t("bio_passkey_ok"), "ok");
+      dlg.close(); dlg.remove(); openProfileDialog();
+    } else if (pk.reason !== "cancelled") {
+      toast(t("error_generic"), "err");
+    }
+  };
+
+  const platBioAvail = await hasPlatformBiometric();
+  const isPaired = bioPaired?.user?.id === u.id;
+  const hasFaceVecs = isPaired && Array.isArray(bioPaired?.faceVecs) && bioPaired.faceVecs.length > 0;
+  const hasPasskey = isPaired && Boolean(bioPaired?.passkeyId);
+  const bioRow = h("div", { style: "display:flex;flex-direction:column;gap:.5rem;width:100%" },
+    h("div", { class: "row", style: "justify-content:space-between;align-items:center" },
+      h("span", { class: hasFaceVecs || hasPasskey ? "small ok" : "small muted" },
+        hasFaceVecs ? "✓ " + t("bio_face_ready") : (hasPasskey ? "✓ " + t("bio_passkey_ready") : (isPaired ? "✓ " + t("bio_linked") : t("bio_not_linked")))),
+      isPaired ? h("button", { type: "button", class: "btn btn-quiet", onclick: async () => {
+        await kvSet("bio_pairing", null);
+        toast(t("bio_unlinked_msg"), "ok");
+        dlg.close(); dlg.remove(); openProfileDialog();
+      } }, t("bio_unlink")) : null),
+    h("button", { type: "button", class: "btn btn-secondary", onclick: enrollFaceFromProfile }, "📷 " + t("bio_enroll_btn")),
+    platBioAvail ? h("button", { type: "button", class: "btn btn-secondary", onclick: enrollPasskeyFromProfile }, "🔐 " + t("bio_passkey_btn")) : null);
+
+  const dlg = h("dialog", { class: "dialog" },
+    h("div", { class: "profile-head" },
+      h("div", { class: "profile-avatar" }, initial),
+      h("div", null,
+        h("h2", { style: "margin:0" }, u.full_name || u.username),
+        h("div", { class: "muted small mono" }, "@" + u.username),
+        h("span", { class: "profile-role-badge" }, t(roleKey)))),
+    h("div", { class: "profile-grid" },
+      h("div", { class: "profile-item" }, h("span", null, t("assigned_phc")), h("strong", null, u.phc?.name || "All PHCs")),
+      h("div", { class: "profile-item" }, h("span", null, t("block_district")), h("strong", null, [u.phc?.block, u.phc?.district].filter(Boolean).join(", ") || "–")),
+      h("div", { class: "profile-item" }, h("span", null, t("phone_label")), h("strong", { class: "mono" }, u.phone_masked || "–")),
+      h("div", { class: "profile-item" }, h("span", null, t("lang_label")), langSelect)),
+    h("div", { class: "card", style: "padding:.65rem .8rem;margin:0 0 .85rem;box-shadow:none" }, bioRow),
+    h("div", { class: "profile-actions" },
+      h("button", { type: "button", class: "btn btn-secondary", onclick: () => { dlg.close(); dlg.remove(); openPasswordDialog(); } }, "🔑 " + t("change_pw")),
+      u.role === "asha" && !isVaultLocked() ? h("button", { type: "button", class: "btn btn-secondary", onclick: () => { dlg.close(); dlg.remove(); openPinDialog(); } }, "🔒 " + t("pin_btn")) : null,
+      h("button", { type: "button", class: "btn btn-danger-quiet", onclick: () => { dlg.close(); dlg.remove(); signOut(false); } }, t("sign_out"))),
+    h("div", { class: "row", style: "margin-top:.75rem" },
+      h("button", { type: "button", class: "btn btn-quiet", onclick: () => { dlg.close(); dlg.remove(); } }, t("close"))));
   dlg.addEventListener("close", () => dlg.remove());
   document.body.append(dlg);
   dlg.showModal();
@@ -46,16 +165,38 @@ function openPasswordDialog() {
 
 function header() {
   const user = ctx.user;
+  const curLangIdx = Math.max(0, LANGS.findIndex(([l]) => l === getLang()));
+  const [, curLangLabel] = LANGS[curLangIdx];
+  const [, nextLangLabel] = LANGS[(curLangIdx + 1) % LANGS.length];
+  const dark = getTheme() === "dark";
+  const shortName = user ? (user.full_name || user.username).split(/\s+/)[0] : "";
   return h("header", { class: "top no-print" },
     h("a", { href: "#/", class: "brand" }, h("img", { src: "/icons/icon-192.png", alt: "", width: 28, height: 28 }), user && user.role !== "asha" ? "ASHA Saathi · PHC" : t("app_name")),
-    user?.role === "asha" || !user ? h("div", { class: "langs", role: "group", "aria-label": "Language" }, LANGS.map(([l, n]) => h("button", { class: "lang" + (getLang() === l ? " on" : ""), onclick: () => { setLang(l); route(); } }, n))) : null,
-    ctx.installPrompt ? h("button", { class: "btn btn-quiet signout", onclick: async () => {
+    user?.role === "asha" || !user ? h("button", {
+      type: "button",
+      class: "lang lang-cycle",
+      title: `${t("lang_switch")}: ${nextLangLabel}`,
+      "aria-label": `${t("lang_switch")} (${curLangLabel})`,
+      onclick: () => {
+        const next = LANGS[(curLangIdx + 1) % LANGS.length][0];
+        setLang(next);
+        route();
+      },
+    }, "🌐 " + curLangLabel + " ↻") : null,
+    h("button", {
+      type: "button",
+      class: "lang btn-theme",
+      "aria-pressed": dark ? "true" : "false",
+      "aria-label": dark ? t("theme_light") : t("theme_dark"),
+      onclick: () => { applyTheme(dark ? "light" : "dark"); route(); },
+    }, dark ? "☀️ " + t("theme_light") : "🌙 " + t("theme_dark")),
+    ctx.installPrompt ? h("button", { type: "button", class: "btn btn-quiet signout", onclick: async () => {
       const p = ctx.installPrompt; ctx.installPrompt = null;
       await p.prompt(); await p.userChoice.catch(() => {}); route();
     } }, t("install_app")) : null,
-    user ? h("button", { class: "btn btn-quiet signout", onclick: openPasswordDialog }, t("change_pw")) : null,
-    user?.role === "asha" && !isVaultLocked() ? h("button", { class: "btn btn-quiet signout", onclick: openPinDialog }, (hasPinEnabled() ? "🔒 " : "") + t("pin_btn")) : null,
-    user ? h("button", { class: "btn btn-quiet signout", onclick: signOut }, t("sign_out")) : null,
+    user ? h("button", { type: "button", class: "btn btn-quiet signout btn-profile", "aria-label": t("profile_title"), onclick: openProfileDialog }, "👤 " + shortName) : null,
+    user?.role === "asha" && !isVaultLocked() ? h("button", { type: "button", class: "btn btn-quiet signout", onclick: openPinDialog }, (hasPinEnabled() ? "🔒 " : "") + t("pin_btn")) : null,
+    user ? h("button", { type: "button", class: "btn btn-quiet signout", onclick: () => signOut(false) }, t("sign_out")) : null,
     user?.role === "asha" ? chip() : null);
 }
 function openPinDialog() {
@@ -106,7 +247,8 @@ function unlockView() {
     h("label", { class: "field" }, h("span", { class: "field-label" }, t("pin_enter")), pinIn),
     err,
     submitBtn,
-    h("a", { class: "btn btn-danger btn-xl", href: "tel:108" }, t("call_108")));
+    h("a", { class: "btn btn-danger btn-xl", href: "tel:108" }, t("call_108")),
+    h("button", { type: "button", class: "btn btn-quiet btn-xl", onclick: () => signOut(true) }, t("sign_out_forgot")));
 }
 function nav() {
   if (!ctx.user || (ctx.user.role === "asha" && isVaultLocked())) return null;
@@ -122,41 +264,224 @@ function paint(body, isSkel = false) {
   window.scrollTo(0, 0);
 }
 
-async function signOut() {
+async function signOut(clearAll = false) {
   const q = isVaultLocked() ? [{ locked: true }] : await queueAll();
   if (q.length && !(await confirmDialog({ title: t("sign_out") + "?", body: (isVaultLocked() ? t("vault_locked_hint") : t("pending_n", { n: q.length }) + ". ") + t("session_expired"), confirmLabel: t("sign_out") }))) return;
+  const bio = clearAll ? null : await kvGet("bio_pairing");
   await clearSession();
-  if (!q.length || isVaultLocked()) { await wipe(); await resetVaultState(); } // leave no health data on a shared phone
+  if (!q.length || isVaultLocked() || clearAll) {
+    await wipe();
+    await resetVaultState();
+    if (bio) await kvSet("bio_pairing", bio);
+  } // leave no health data on a shared phone
   ctx.user = null;
   ctx.go("/login");
 }
 
 // ------------------------------------------------------------------------------------- login
 function loginView() {
-  const u = h("input", { class: "input", autocomplete: "username", autocapitalize: "none", "aria-label": t("username") });
-  const p = h("input", { class: "input", type: "password", autocomplete: "current-password", "aria-label": t("password") });
+  const u = h("input", { autocomplete: "username", autocapitalize: "none", placeholder: t("username"), "aria-label": t("username") });
+  const p = h("input", { type: "password", autocomplete: "current-password", placeholder: t("password"), "aria-label": t("password") });
+  let showPw = false;
+  const eyeBtn = h("button", {
+    type: "button",
+    class: "eye-btn",
+    "aria-label": t("show_pw"),
+    onclick: () => {
+      showPw = !showPw;
+      p.type = showPw ? "text" : "password";
+      clear(eyeBtn).append(uiIcon(showPw ? "eyeOff" : "eye"));
+    },
+  }, uiIcon("eye"));
+
+  let rememberBio = false;
+  const bioCheck = h("input", { type: "checkbox", checked: false, onchange: (e) => { rememberBio = e.target.checked; } });
   const err = h("p", { class: "error", role: "alert" });
+  const finishLogin = async (r) => {
+    const owner = await kvGet("owner");
+    if (owner && owner !== r.user.id && (await rawReadAll("queue")).length) { err.textContent = "Unsent records from another user are on this phone. Ask them to sign in and send first."; return false; }
+    if (owner && owner !== r.user.id) { await wipe(); await resetVaultState(); }
+    await kvSet("owner", r.user.id);
+    await saveSession(r); ctx.user = r.user;
+    if (r.user.role !== "asha") setLang("en");
+    if (r.user.role === "asha") { await refreshFromServer(); startSync(); }
+    const target = r.user.role === "asha" ? "/" : "/queue";
+    const goTarget = () => { if (location.hash === "#" + target) route(); else ctx.go(target); };
+    if (rememberBio) {
+      const res = await playBiometricSequence({
+        realFace: true,
+        onFaceCaptured: async (vectors) => {
+          await kvSet("bio_pairing", { ...r, faceVecs: vectors });
+        },
+        onDone: goTarget,
+      });
+      if (!res?.ok) {
+        if (res?.reason && res.reason !== "cancelled") {
+          const msgKey = res.reason === "cam_denied" ? "bio_cam_denied" : (res.reason === "cam_unavailable" ? "bio_cam_unavail" : "bio_no_face");
+          toast(t(msgKey), "err");
+        }
+        goTarget();
+      }
+    } else {
+      goTarget();
+    }
+    return true;
+  };
   const go = async () => {
     err.textContent = "";
     try {
       const r = await api("/api/auth/login", { method: "POST", body: { username: u.value.trim(), password: p.value }, auth: false });
-      const owner = await kvGet("owner");
-      if (owner && owner !== r.user.id && (await rawReadAll("queue")).length) { err.textContent = "Unsent records from another user are on this phone. Ask them to sign in and send first."; return; }
-      if (owner && owner !== r.user.id) { await wipe(); await resetVaultState(); }
-      await kvSet("owner", r.user.id);
-      await saveSession(r); ctx.user = r.user;
-      if (r.user.role !== "asha") setLang("en");
-      if (r.user.role === "asha") { await refreshFromServer(); startSync(); }
-      const target = r.user.role === "asha" ? "/" : "/queue";
-      if (location.hash === "#" + target) route(); else ctx.go(target);
+      await finishLogin(r);
     } catch (e) { err.textContent = e.network ? t("voice_offline") : e.status === 429 ? e.message : t("wrong_login"); }
   };
-  const signInBtn = h("button", { class: "btn btn-primary btn-xl", onclick: () => withProgress(signInBtn, go) }, t("sign_in"));
+  const goBiometric = async () => {
+    err.textContent = "";
+    const paired = await kvGet("bio_pairing");
+    if (!paired?.token || !paired?.user) {
+      bioCheck.checked = true; rememberBio = true;
+      err.textContent = t("bio_need_login");
+      u.focus();
+      return;
+    }
+    await saveSession(paired);
+    let activeUser = paired.user;
+    const expected = Array.isArray(paired.faceVecs) && paired.faceVecs.length ? paired.faceVecs : null;
+    let res = await playBiometricSequence({
+      realFace: true,
+      expectedVectors: expected,
+      onFaceCaptured: !expected ? async (vectors) => {
+        await kvSet("bio_pairing", { ...paired, faceVecs: vectors });
+      } : null,
+      verifyFn: async () => {
+        if (navigator.onLine) {
+          activeUser = await api("/api/auth/me");
+        }
+      },
+      onDone: async () => {
+        ctx.user = activeUser;
+        if (activeUser.role !== "asha") setLang("en");
+        if (activeUser.role === "asha") { await refreshFromServer(); startSync(); }
+        const target = activeUser.role === "asha" ? "/" : "/queue";
+        if (location.hash === "#" + target) route(); else ctx.go(target);
+      },
+    });
+    if (!res?.ok && (res?.reason === "cam_unavailable" || res?.reason === "cam_denied") && paired.passkeyId) {
+      const pk = await verifyPasskey(paired.passkeyId);
+      if (pk.ok) {
+        res = await playBiometricSequence({
+          verifyFn: async () => {
+            if (navigator.onLine) activeUser = await api("/api/auth/me");
+          },
+          onDone: async () => {
+            ctx.user = activeUser;
+            if (activeUser.role !== "asha") setLang("en");
+            if (activeUser.role === "asha") { await refreshFromServer(); startSync(); }
+            const target = activeUser.role === "asha" ? "/" : "/queue";
+            if (location.hash === "#" + target) route(); else ctx.go(target);
+          },
+        });
+      } else if (pk.reason === "cancelled") {
+        await clearSession();
+        return;
+      }
+    }
+    if (!res?.ok) {
+      await clearSession();
+      if (res?.reason === "cancelled") return;
+      if (res?.reason === "cam_denied") err.textContent = t("bio_cam_denied");
+      else if (res?.reason === "cam_unavailable") err.textContent = t("bio_cam_unavail");
+      else if (res?.reason === "not_matched") err.textContent = t("bio_not_matched");
+      else if (res?.reason === "no_face") err.textContent = t("bio_no_face");
+      else err.textContent = t("bio_need_login");
+    }
+  };
+  const showForgotDialog = () => {
+    const dlg = h("dialog", { class: "dialog" },
+      h("h2", null, t("forgot_pw")),
+      h("p", { class: "muted" }, t("forgot_pw_body")),
+      h("div", { class: "row" },
+        h("button", { type: "button", class: "btn btn-primary", onclick: () => { dlg.close(); dlg.remove(); } }, t("close"))));
+    dlg.addEventListener("close", () => dlg.remove());
+    document.body.append(dlg); dlg.showModal();
+  };
+
+  const openActivateDialog = () => {
+    const codeIn = h("input", { class: "input mono", autocapitalize: "characters", placeholder: "PHC-XXXX-YYYY" });
+    const fullIn = h("input", { class: "input", placeholder: t("full_name") });
+    const userIn = h("input", { class: "input", autocapitalize: "none", placeholder: "e.g. asha_priya" });
+    const phoneIn = h("input", { class: "input num", type: "tel", inputmode: "numeric", placeholder: "98XXXXXXXX" });
+    const langIn = h("select", { class: "input" }, LANGS.map(([k, l]) => h("option", { value: k, selected: getLang() === k }, l)));
+    const passIn = h("input", { class: "input", type: "password", autocomplete: "new-password", placeholder: t("pw_new") });
+    const actErr = h("p", { class: "error", role: "alert" });
+    const dlg = h("dialog", { class: "dialog" },
+      h("h2", null, t("activate_title")),
+      h("p", { class: "muted small" }, t("activate_hint")),
+      h("label", { class: "field" }, h("span", { class: "field-label" }, t("invite_code")), codeIn),
+      h("label", { class: "field" }, h("span", { class: "field-label" }, t("full_name")), fullIn),
+      h("label", { class: "field" }, h("span", { class: "field-label" }, t("username")), userIn),
+      h("label", { class: "field" }, h("span", { class: "field-label" }, t("phone")), phoneIn),
+      h("label", { class: "field" }, h("span", { class: "field-label" }, t("lang_label")), langIn),
+      h("label", { class: "field" }, h("span", { class: "field-label" }, t("pw_new")), passIn),
+      actErr,
+      h("div", { class: "row" },
+        h("button", { type: "button", class: "btn btn-quiet", onclick: () => { dlg.close(); dlg.remove(); } }, t("cancel")),
+        h("button", { type: "button", class: "btn btn-primary", onclick: (e) => withProgress(e.currentTarget, async () => {
+          actErr.textContent = "";
+          if (passIn.value.length < 8) { actErr.textContent = t("pw_new"); return; }
+          try {
+            const res = await api("/api/auth/activate", {
+              method: "POST",
+              auth: false,
+              body: {
+                invite_code: codeIn.value.trim(),
+                full_name: fullIn.value.trim(),
+                username: userIn.value.trim(),
+                phone: phoneIn.value.trim() || null,
+                language: langIn.value,
+                password: passIn.value,
+              },
+            });
+            dlg.close();
+            dlg.remove();
+            toast(t("activate_ok"), "ok");
+            setLang(langIn.value);
+            await finishLogin(res);
+          } catch (ex) {
+            actErr.textContent = ex.network ? t("voice_offline") : ex.message;
+          }
+        }) }, t("activate_btn"))));
+    dlg.addEventListener("close", () => dlg.remove());
+    document.body.append(dlg);
+    dlg.showModal();
+  };
+
+  const signInBtn = h("button", { class: "btn btn-primary btn-xl btn-login-grad", onclick: () => withProgress(signInBtn, go) }, t("sign_in"));
   p.addEventListener("keydown", (e) => { if (e.key === "Enter") withProgress(signInBtn, go); });
-  return h("section", { class: "page login" }, h("h1", null, t("app_name")), h("p", { class: "muted" }, t("tagline")),
-    h("label", { class: "field" }, h("span", { class: "field-label" }, t("username")), u), h("label", { class: "field" }, h("span", { class: "field-label" }, t("password")), p), err,
-    signInBtn,
-    h("p", null, h("a", { href: "#/status", class: "link" }, t("check_status_link"))));
+
+  return h("section", { class: "page login" },
+    h("div", { class: "login-card" },
+      h("div", { class: "login-hero" },
+        h("div", { class: "login-hero-text" },
+          h("div", { class: "login-brand" }, "ASHA ", h("span", null, "Saathi.")),
+          h("p", { class: "login-hero-sub" }, t("hero_tag")),
+          h("span", { class: "login-pill" }, t("hero_pill"))),
+        ashaHeroVector()),
+      h("div", { class: "login-body" },
+        h("h1", { class: "login-heading" }, t("welcome_back")),
+        h("p", { class: "muted login-sub" }, t("tagline")),
+        h("div", { class: "input-pill" }, h("span", { class: "in-ico" }, uiIcon("user")), u),
+        h("div", { class: "input-pill" }, h("span", { class: "in-ico" }, uiIcon("lock")), p, eyeBtn),
+        h("div", { class: "login-meta" },
+          h("label", { class: "choice" }, bioCheck, h("span", null, t("bio_short"))),
+          h("button", { type: "button", class: "btn-link-sm", onclick: showForgotDialog }, t("forgot_pw"))),
+        err,
+        signInBtn,
+        h("div", { class: "login-sep" }, h("span", null, t("or_continue"))),
+        h("div", { class: "login-alt-grid" },
+          h("button", { type: "button", class: "btn btn-alt-pill", onclick: goBiometric }, uiIcon("face"), h("span", null, t("bio_short"))),
+          h("button", { type: "button", class: "btn btn-alt-pill", onclick: () => ctx.go("/status") }, uiIcon("search"), h("span", null, t("status_short"))))),
+      h("div", { class: "login-card-footer" },
+        h("button", { type: "button", class: "btn-activate-pill", onclick: openActivateDialog }, t("activate_link")))));
 }
 
 // ------------------------------------------------------------------------------------- router
@@ -178,7 +503,7 @@ async function route() {
         "/visit": () => A.visitForm(ctx, arg), "/result": () => A.result(ctx), "/sync": () => A.syncPage(ctx) })[path];
     } else {
       view = ({ "/": () => O.queue(ctx, "pending"), "/queue": () => O.queue(ctx, "pending"), "/referred": () => O.queue(ctx, "approved"), "/reviewed": () => O.queue(ctx, "rejected"),
-        "/watch": () => O.watchlist(), "/audit": () => O.auditView(), "/stats": () => O.stats(),
+        "/watch": () => O.watchlist(ctx), "/audit": () => O.auditView(), "/stats": () => O.stats(ctx),
         "/outbox": () => (ctx.user.role === "admin" ? O.outbox(ctx) : O.queue(ctx, "pending")),
         "/simulator": () => (ctx.user.role === "admin" ? O.simulatorView() : O.queue(ctx, "pending")),
         "/admin": () => (ctx.user.role === "admin" ? O.adminView(ctx) : O.queue(ctx, "pending")) })[path];
@@ -221,7 +546,14 @@ setInterval(() => {
 
 (async () => {
   document.documentElement.lang = getLang();
-  if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+  if ("serviceWorker" in navigator) {
+    const hadController = !!navigator.serviceWorker.controller;
+    let reloaded = false;
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      if (hadController && !reloaded) { reloaded = true; location.reload(); }
+    });
+    navigator.serviceWorker.register("/sw.js").then((reg) => reg.update().catch(() => {})).catch(() => {});
+  }
   await initVault();
   const s = await loadSession();
   if (s) {

@@ -2,6 +2,7 @@
 // server sends can inject markup.
 import { t, reasonText, getLang, SPEECH_LANG } from "./i18n.js";
 import { qrSvg } from "./qr.js";
+import { scanRealFace } from "./face.js";
 
 export function h(tag, attrs, ...kids) {
   const el = document.createElement(tag);
@@ -337,4 +338,223 @@ if (typeof window !== "undefined" && window.matchMedia) {
       lastY = e.clientY;
     }, { passive: true });
   }
+}
+
+// 11. Face ID / Biometric Scan -> Processing -> Unlocked -> Swirling Wave Splash
+function faceMeshSvg() {
+  const s = document.createElementNS(NS, "svg");
+  s.setAttribute("viewBox", "0 0 100 100");
+  s.setAttribute("width", "104");
+  s.setAttribute("height", "104");
+  s.setAttribute("aria-hidden", "true");
+  const add = (tag, attrs) => {
+    const el = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+    s.append(el);
+  };
+  // Outer scanner corner brackets
+  for (const d of ["M12 28V16a4 4 0 0 1 4-4h12", "M72 12h12a4 4 0 0 1 4 4v12", "M12 72v12a4 4 0 0 0 4 4h12", "M72 88h12a4 4 0 0 0 4-4V72"]) {
+    add("path", { d, fill: "none", stroke: "#2ee58a", "stroke-width": "3", "stroke-linecap": "round" });
+  }
+  // Wireframe 3D face mesh lines
+  for (const d of [
+    "M50 22c-14 0-22 11-22 26 0 16 9 30 22 30s22-14 22-30c0-15-8-26-22-26z",
+    "M50 22v56",
+    "M30 42c6-4 14-4 20 0 6-4 14-4 20 0",
+    "M32 49c4-3 10-3 14 0 M54 49c4-3 10-3 14 0",
+    "M46 46v12l4 3 4-3V46",
+    "M40 65c6 5 14 5 20 0",
+    "M31 56l19 6 19-6 M34 33l16 5 16-5",
+  ]) {
+    add("path", { d, fill: "none", stroke: "rgba(46,229,138,0.75)", "stroke-width": "1.35", "stroke-linecap": "round" });
+  }
+  return s;
+}
+
+function showWaveSplash(onReveal) {
+  const waveSvg = document.createElementNS(NS, "svg");
+  waveSvg.setAttribute("viewBox", "0 0 1440 900");
+  waveSvg.setAttribute("preserveAspectRatio", "none");
+  [
+    ["M0,360 C320,210 680,520 1440,260 L1440,900 L0,900 Z", "#0b5d51", "0.88"],
+    ["M0,480 C440,340 920,620 1440,380 L1440,900 L0,900 Z", "#1b7a98", "0.75"],
+    ["M0,620 C480,480 960,720 1440,510 L1440,900 L0,900 Z", "#35499e", "0.65"],
+  ].forEach(([d, fill, opacity]) => {
+    const p = document.createElementNS(NS, "path");
+    p.setAttribute("d", d);
+    p.setAttribute("fill", fill);
+    p.setAttribute("opacity", opacity);
+    waveSvg.append(p);
+  });
+  const splash = h("div", { class: "wave-splash", style: "pointer-events:none", "aria-hidden": "true" },
+    h("div", { class: "wave-layers" }, waveSvg),
+    h("div", { class: "wave-logo" },
+      h("div", { class: "wave-logo-badge" }, h("img", { src: "/icons/icon-192.png", alt: "" })),
+      h("strong", null, t("app_name"))));
+  document.body.append(splash);
+  if (onReveal) onReveal();
+  setTimeout(() => splash.remove(), 820);
+}
+
+// 13. Shared Inline Vitals Trend Sparkline (Systolic BP + Haemoglobin)
+export function vitalsSparkline(points, ariaLabel = "Vitals trend across recent visits") {
+  const pts = (points || []).filter((p) => p && (p.sys != null || p.hb != null));
+  if (pts.length < 2) return null;
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("viewBox", "0 0 260 66");
+  svg.setAttribute("class", "spark");
+  svg.setAttribute("aria-label", ariaLabel);
+
+  const drawSeries = (vals, minV, maxV, color) => {
+    const valid = vals.map((val, i) => (val == null ? null : {
+      x: 12 + (i * 236) / Math.max(1, vals.length - 1),
+      y: 56 - ((Math.max(minV, Math.min(maxV, val)) - minV) / (maxV - minV)) * 44,
+    })).filter(Boolean);
+    if (valid.length < 2) return;
+    const poly = document.createElementNS(NS, "polyline");
+    poly.setAttribute("fill", "none");
+    poly.setAttribute("stroke", color);
+    poly.setAttribute("stroke-width", "2.5");
+    poly.setAttribute("points", valid.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" "));
+    svg.append(poly);
+    valid.forEach((p) => {
+      const c = document.createElementNS(NS, "circle");
+      c.setAttribute("cx", p.x.toFixed(1));
+      c.setAttribute("cy", p.y.toFixed(1));
+      c.setAttribute("r", "3.2");
+      c.setAttribute("fill", color);
+      svg.append(c);
+    });
+  };
+  drawSeries(pts.map((p) => p.sys), 80, 180, "#a8221b");
+  drawSeries(pts.map((p) => p.hb), 5, 14, "#0b5d51");
+  return h("div", { class: "spark-wrap" },
+    svg,
+    h("div", { class: "row small muted" },
+      h("span", { style: "color:#a8221b;font-weight:700" }, "● Systolic BP"),
+      h("span", { style: "color:#0b5d51;font-weight:700" }, "● Haemoglobin")));
+}
+
+export function playBiometricSequence({ verifyFn, onDone, realFace = false, expectedVectors = null, onFaceCaptured = null } = {}) {
+  const reduced = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  if (reduced && !realFace) {
+    return (verifyFn ? Promise.resolve().then(verifyFn) : Promise.resolve())
+      .then(() => { if (onDone) onDone(); return { ok: true }; })
+      .catch(() => ({ ok: false, reason: "verify_failed" }));
+  }
+  return new Promise((resolve) => {
+    let cancelled = false;
+    const camEl = realFace ? h("video", { class: "bio-cam", playsinline: true, muted: true }) : null;
+    const stage = h("div", { class: "bio-stage" }, camEl, faceMeshSvg(), h("div", { class: "bio-laser" }));
+    const label = h("div", { class: "bio-label" }, realFace ? t("bio_center_face") : t("bio_scanning"));
+    const cancelBtn = h("button", { type: "button", class: "bio-cancel", onclick: () => { cancelled = true; backdrop.remove(); resolve({ ok: false, reason: "cancelled" }); } }, t("cancel"));
+    const backdrop = h("div", { class: "bio-backdrop", role: "dialog", "aria-modal": "true" },
+      h("div", { class: "bio-card" }, stage, label, cancelBtn));
+    document.body.append(backdrop);
+
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    (async () => {
+      try {
+        if (realFace) {
+          const faceRes = await scanRealFace(camEl, {
+            expectedVectors,
+            isCancelled: () => cancelled,
+          });
+          if (!faceRes.ok) {
+            backdrop.remove();
+            resolve(faceRes);
+            return;
+          }
+          if (onFaceCaptured && faceRes.vectors?.length) {
+            await onFaceCaptured(faceRes.vectors);
+          }
+        }
+        await Promise.all([wait(realFace ? 180 : 420), verifyFn ? verifyFn() : Promise.resolve()]);
+        if (cancelled) return;
+        clear(stage).append(h("div", { class: "bio-spin" }));
+        label.textContent = t("bio_processing");
+        cancelBtn.hidden = true;
+        await wait(320);
+        if (cancelled) return;
+
+        const chk = document.createElementNS(NS, "svg");
+        chk.setAttribute("viewBox", "0 0 32 32");
+        chk.setAttribute("width", "42");
+        chk.setAttribute("height", "42");
+        const cp = document.createElementNS(NS, "path");
+        cp.setAttribute("d", "M7 16.5l6 6 12-13");
+        cp.setAttribute("fill", "none");
+        cp.setAttribute("stroke", "#2ee58a");
+        cp.setAttribute("stroke-width", "3.2");
+        cp.setAttribute("stroke-linecap", "round");
+        cp.setAttribute("stroke-linejoin", "round");
+        cp.setAttribute("class", "bio-check-path");
+        chk.append(cp);
+
+        clear(stage).append(h("div", { class: "bio-check-wrap" }, chk));
+        label.textContent = t("bio_unlocked");
+        await wait(280);
+        if (cancelled) return;
+
+        backdrop.remove();
+        showWaveSplash(onDone);
+        resolve({ ok: true });
+      } catch {
+        backdrop.remove();
+        resolve({ ok: false, reason: "verify_failed" });
+      }
+    })();
+  });
+}
+
+// 12. Maternal Care Hero Vector SVG + UI Field Icons for Login Page
+export function uiIcon(kind) {
+  const s = document.createElementNS(NS, "svg");
+  s.setAttribute("viewBox", "0 0 24 24");
+  s.setAttribute("width", "20");
+  s.setAttribute("height", "20");
+  s.setAttribute("fill", "none");
+  s.setAttribute("stroke", "currentColor");
+  s.setAttribute("stroke-width", "2");
+  s.setAttribute("stroke-linecap", "round");
+  s.setAttribute("stroke-linejoin", "round");
+  s.setAttribute("aria-hidden", "true");
+  const paths = {
+    user: ["M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2", "M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z"],
+    lock: ["M5 11h14v10H5z", "M7 11V7a5 5 0 0 1 10 0v4"],
+    eye: ["M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z", "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"],
+    eyeOff: ["M17.94 17.94A10.94 10.94 0 0 1 12 20c-7 0-11-8-11-8a21.77 21.77 0 0 1 5.06-6.94", "M1 1l22 22", "M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a21.8 21.8 0 0 1-2.16 3.19"],
+    face: ["M4 8V6a2 2 0 0 1 2-2h2", "M16 4h2a2 2 0 0 1 2 2v2", "M4 16v2a2 2 0 0 0 2 2h2", "M16 20h2a2 2 0 0 0 2-2v-2", "M9 10v1", "M15 10v1", "M9.5 15a3.5 3.5 0 0 0 5 0"],
+    search: ["M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z", "M21 21l-4.35-4.35"],
+  }[kind] || [];
+  for (const d of paths) {
+    const p = document.createElementNS(NS, "path");
+    p.setAttribute("d", d);
+    s.append(p);
+  }
+  return s;
+}
+
+export function ashaHeroVector() {
+  const s = document.createElementNS(NS, "svg");
+  s.setAttribute("viewBox", "0 0 120 120");
+  s.setAttribute("class", "login-illus");
+  s.setAttribute("aria-hidden", "true");
+  const add = (tag, attrs) => {
+    const el = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+    s.append(el);
+  };
+  // Soft luminous backdrop shapes
+  add("circle", { cx: "64", cy: "62", r: "46", fill: "rgba(156,242,197,0.18)" });
+  add("circle", { cx: "42", cy: "32", r: "14", fill: "rgba(242,163,58,0.22)" });
+  // Protective medical heart badge
+  add("path", { d: "M60 98s-26-15-26-36a15 15 0 0 1 26-10 15 15 0 0 1 26 10c0 21-26 36-26 36z", fill: "#9cf2c5" });
+  // Stylized ASHA health worker figure + maternal care cross inside
+  add("circle", { cx: "60", cy: "54", r: "9", fill: "#09473e" });
+  add("path", { d: "M46 80c1-9 7-14 14-14s13 5 14 14", fill: "#09473e" });
+  // Golden sun/care sparkle + pulse line
+  add("path", { d: "M22 66h12l5-10 7 18 6-11h10", fill: "none", stroke: "#f2a33a", "stroke-width": "3.2", "stroke-linecap": "round", "stroke-linejoin": "round" });
+  add("circle", { cx: "88", cy: "32", r: "5", fill: "#f2a33a" });
+  return s;
 }

@@ -1,6 +1,6 @@
 // PHC officer / admin views. English only: officers work in English; ASHAs see Marathi/Hindi.
 import { api, getSession } from "./api.js";
-import { h, clear, riskTile, reasonList, toast, confirmDialog, fmtDateTime, fmtAgo, fmtDate, initTabGlide, withProgress } from "./ui.js";
+import { h, clear, riskTile, reasonList, toast, confirmDialog, fmtDateTime, fmtAgo, fmtDate, initTabGlide, withProgress, vitalsSparkline } from "./ui.js";
 import { symptomName } from "./i18n.js";
 
 const timers = [];
@@ -116,38 +116,8 @@ function trendSparkline(v, history) {
       hb: x.hb,
     })),
     { sys: v.bp_sys, hb: v.hb },
-  ].filter((p) => p.sys != null || p.hb != null);
-  if (pts.length < 2) return null;
-
-  const NS = "http://www.w3.org/2000/svg";
-  const svg = document.createElementNS(NS, "svg");
-  svg.setAttribute("viewBox", "0 0 260 66");
-  svg.setAttribute("class", "spark");
-  svg.setAttribute("aria-label", "Vitals trend across recent visits");
-
-  const drawSeries = (vals, minV, maxV, color) => {
-    const valid = vals.map((val, i) => (val == null ? null : { x: 12 + (i * 236) / Math.max(1, vals.length - 1), y: 56 - ((Math.max(minV, Math.min(maxV, val)) - minV) / (maxV - minV)) * 44 })).filter(Boolean);
-    if (valid.length < 2) return;
-    const poly = document.createElementNS(NS, "polyline");
-    poly.setAttribute("fill", "none");
-    poly.setAttribute("stroke", color);
-    poly.setAttribute("stroke-width", "2.5");
-    poly.setAttribute("points", valid.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" "));
-    svg.append(poly);
-    valid.forEach((p) => {
-      const c = document.createElementNS(NS, "circle");
-      c.setAttribute("cx", p.x.toFixed(1)); c.setAttribute("cy", p.y.toFixed(1)); c.setAttribute("r", "3.2");
-      c.setAttribute("fill", color);
-      svg.append(c);
-    });
-  };
-  drawSeries(pts.map((p) => p.sys), 80, 180, "#a8221b");
-  drawSeries(pts.map((p) => p.hb), 5, 14, "#0b5d51");
-  return h("div", { class: "spark-wrap" },
-    svg,
-    h("div", { class: "row small muted" },
-      h("span", { style: "color:#a8221b;font-weight:700" }, "● Systolic BP"),
-      h("span", { style: "color:#0b5d51;font-weight:700" }, "● Haemoglobin")));
+  ];
+  return vitalsSparkline(pts);
 }
 
 function readings(v) {
@@ -161,6 +131,7 @@ function readings(v) {
   const rows = [["Visit type", v.visit_type === "pnc" ? "PNC (Postnatal)" : "ANC (Pregnancy)"], stage, ["Blood pressure", v.bp_sys ? `${v.bp_sys}/${v.bp_dia}` : "not measured"], ["Haemoglobin", v.hb ?? "not measured"],
     ["Danger signs", v.symptoms.length ? v.symptoms.map((s) => symptomName(s, "en")).join(", ") : "none"]];
   if (prevParts.length) rows.push(["Preventive care", prevParts.join(" · ")]);
+  if (v.notes) rows.push(["ASHA notes", v.notes]);
   rows.push(["Entered via", v.entered_via + (v.assisted ? " (assisted)" : "")], ["Visit", fmtDateTime(v.visit_date)]);
   return h("dl", { class: "readings" }, rows.map(([k, val]) => [h("dt", null, k), h("dd", null, String(val))]));
 }
@@ -360,9 +331,13 @@ export async function queue(ctx, status = "pending") {
   return root;
 }
 
-export async function watchlist() {
+export async function watchlist(ctx) {
   const w = await api("/api/watchlist");
-  return h("section", { class: "page wide" }, h("h1", null, "Watchlist"), h("p", { class: "muted" }, "At 'Watch' level: not in the review queue, but due for a revisit within 7 days."),
+  return h("section", { class: "page wide" },
+    h("div", { class: "row", style: "justify-content:space-between;align-items:center" },
+      h("h1", null, "Watchlist"),
+      ctx ? h("button", { type: "button", class: "btn btn-secondary", onclick: (e) => withProgress(e.currentTarget, () => ctx.render()) }, "↻ Refresh") : null),
+    h("p", { class: "muted" }, "At 'Watch' level: not in the review queue, but due for a revisit within 7 days."),
     w.length ? h("table", { class: "table" }, h("thead", null, h("tr", null, ["Name", "Village", "Age", "Last visit", "Next due", "Code"].map((x) => h("th", null, x)))),
       h("tbody", null, w.map((x) => h("tr", null, h("td", null, x.display_name), h("td", null, x.village || "–"), h("td", null, x.age), h("td", null, fmtAgo(x.last_visit_at)),
         h("td", { class: x.overdue_days ? "error" : "" }, x.overdue_days ? `Overdue ${x.overdue_days}d` : fmtDate(x.next_visit_due)), h("td", null, x.code))))) : h("p", { class: "empty" }, "No one on the watchlist."));
@@ -398,14 +373,16 @@ export async function auditView() {
   return h("section", { class: "page wide" },
     h("div", { class: "row", style: "justify-content:space-between;align-items:center" },
       h("h1", null, "Audit trail"),
-      h("button", { class: "btn btn-secondary", onclick: () => downloadCsv("/api/admin/export/audit.csv", "asha-saathi-audit.csv") }, "Export Audit CSV")),
+      h("div", { class: "row", style: "margin:0" },
+        h("button", { type: "button", class: "btn btn-quiet", onclick: (e) => withProgress(e.currentTarget, load) }, "↻ Refresh"),
+        h("button", { type: "button", class: "btn btn-secondary", onclick: () => downloadCsv("/api/admin/export/audit.csv", "asha-saathi-audit.csv") }, "Export Audit CSV"))),
     verLine,
     h("p", { class: "muted small" }, "Entries hold no names, phone numbers or readings. People appear as pseudonymous references."),
     h("div", { class: "row" }, actSel, roleSel),
     h("table", { class: "table" }, h("thead", null, h("tr", null, ["#", "Time", "Who", "Action", "Subject", "Details"].map((x) => h("th", null, x)))), tbody));
 }
 
-export async function stats() {
+export async function stats(ctx) {
   const [s, phcs] = await Promise.all([api("/api/stats"), api("/api/stats/phcs")]);
   const card = (label, value) => h("div", { class: "stat" }, h("strong", null, value ?? "–"), h("span", null, label));
   const l = s.visits_7d_by_level;
@@ -414,7 +391,9 @@ export async function stats() {
   return h("section", { class: "page wide" },
     h("div", { class: "row", style: "justify-content:space-between;align-items:center" },
       h("h1", null, "Programme at a glance"),
-      h("button", { class: "btn btn-secondary", onclick: () => downloadCsv("/api/admin/export/referrals.csv", "asha-saathi-referrals.csv") }, "Download Referrals CSV")),
+      h("div", { class: "row", style: "margin:0" },
+        ctx ? h("button", { type: "button", class: "btn btn-quiet", onclick: (e) => withProgress(e.currentTarget, () => ctx.render()) }, "↻ Refresh") : null,
+        h("button", { type: "button", class: "btn btn-secondary", onclick: () => downloadCsv("/api/admin/export/referrals.csv", "asha-saathi-referrals.csv") }, "Download Referrals CSV"))),
     h("div", { class: "stats" }, card("Women registered", s.women), card("Overdue revisits", s.overdue_revisits), card("Waiting for review", s.pending), card("Referral decisions", s.decided),
       card("Median minutes to decide", s.median_minutes_to_decision), card("SLA met (%)", s.sla_compliance_pct != null ? `${s.sla_compliance_pct}%` : "–"),
       card("Escalated (no reply in time)", s.escalated_total), card("Consent withdrawals", s.consent_withdrawals)),
@@ -456,7 +435,9 @@ export async function outbox(ctx) {
 }
 
 export async function adminView(ctx) {
-  const [phcs, villages, users, sys] = await Promise.all([api("/api/admin/phcs"), api("/api/admin/villages"), api("/api/admin/users"), api("/api/admin/system")]);
+  const [phcs, villages, users, sys, invites] = await Promise.all([
+    api("/api/admin/phcs"), api("/api/admin/villages"), api("/api/admin/users"), api("/api/admin/system"), api("/api/admin/invites"),
+  ]);
   const root = h("section", { class: "page wide" });
 
   const uName = h("input", { class: "input", placeholder: "username (e.g. asha3)" });
@@ -477,6 +458,11 @@ export async function adminView(ctx) {
   const pCoord = h("input", { class: "input", placeholder: "Block coordinator name" });
   const pPhone = h("input", { class: "input", placeholder: "Coordinator mobile (for SLA alerts)" });
 
+  const invRole = h("select", { class: "input" }, [["asha", "asha"], ["officer", "officer"]].map(([k, l]) => h("option", { value: k }, l)));
+  const invPhc = h("select", { class: "input" }, phcs.map((p) => h("option", { value: p.id }, p.name)));
+  const invDays = h("select", { class: "input" }, [[1, "1 day"], [7, "7 days"], [30, "30 days"]].map(([k, l]) => h("option", { value: k, selected: k === 7 }, l)));
+  const invResult = h("div", { class: "hidden" });
+
   root.append(
     h("div", { class: "row", style: "justify-content:space-between;align-items:center" },
       h("h1", null, "Admin & Operations"),
@@ -485,6 +471,7 @@ export async function adminView(ctx) {
         toast(`SLA check ran: ${r.escalated} escalated`, "ok");
       } }, "Run SLA Escalation Check")),
     h("h2", null, "System Readiness & Adapters"),
+    sys.ephemeral_db_warning ? h("p", { class: "error", role: "alert" }, "Production is running on ephemeral SQLite. Attach managed PostgreSQL (DATABASE_URL) using render.yaml so records survive restarts.") : null,
     h("div", { class: "stats" },
       h("div", { class: "stat" }, h("strong", null, `${sys.version} · ${sys.environment}`), h("span", null, `DB: ${sys.db_dialect} · SLA ${sys.sla_minutes}m`)),
       h("div", { class: "stat" }, h("strong", { class: sys.audit_chain.ok ? "ok" : "error" }, sys.audit_chain.ok ? "Verified" : "BROKEN"), h("span", null, `Audit chain (${sys.audit_chain.checked} entries)`)),
@@ -550,6 +537,33 @@ export async function adminView(ctx) {
           dlg.addEventListener("close", () => dlg.remove());
           document.body.append(dlg); dlg.showModal();
         } }, "Edit")))))),
+    h("h2", null, "PHC Onboarding Invite Codes"),
+    h("div", { class: "card", style: "flex-direction:column;align-items:stretch" },
+      h("div", { class: "row" }, invRole, invPhc, invDays, h("button", {
+        type: "button",
+        class: "btn btn-primary",
+        onclick: async () => {
+          try {
+            const res = await api("/api/admin/invites", { method: "POST", body: { role: invRole.value, phc_id: Number(invPhc.value), expires_days: Number(invDays.value) } });
+            invResult.className = "invite-banner";
+            invResult.textContent = "";
+            invResult.append(
+              h("div", null, h("span", { class: "small muted" }, "Share once with worker: "), h("strong", { class: "mono" }, res.invite_code)),
+              h("button", { type: "button", class: "btn btn-quiet", onclick: async () => {
+                try { await navigator.clipboard?.writeText(res.invite_code); toast("Invite code copied", "ok"); } catch {}
+              } }, "Copy"));
+            toast("Invite code generated", "ok");
+          } catch (e) { toast(e.message, "err"); }
+        },
+      }, "Generate Invite Code")),
+      invResult),
+    h("table", { class: "table" },
+      h("thead", null, h("tr", null, ["ID", "Hint", "Role", "PHC", "Status", "Expires"].map((x) => h("th", null, x)))),
+      h("tbody", null, invites.map((inv) => h("tr", null,
+        h("td", null, inv.id), h("td", { class: "mono" }, inv.code_hint), h("td", null, inv.role),
+        h("td", null, inv.phc_name || `PHC #${inv.phc_id}`),
+        h("td", { class: inv.status === "active" ? "ok" : "muted" }, inv.status),
+        h("td", null, fmtDate(inv.expires_at)))))),
   );
   return root;
 }

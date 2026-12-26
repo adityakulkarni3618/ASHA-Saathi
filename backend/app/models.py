@@ -98,6 +98,7 @@ class Visit(Base):
     td_dose: Mapped[str | None] = mapped_column(String(12), nullable=True)
     calcium_given: Mapped[bool] = mapped_column(Boolean, default=False)
     birth_doses_given: Mapped[list | None] = mapped_column(JSON, default=list)
+    notes: Mapped[str] = mapped_column(Text, default="")
 
     risk_level: Mapped[str] = mapped_column(String(10))
     risk_score: Mapped[int] = mapped_column(Integer)
@@ -182,3 +183,20 @@ class AuditLog(Base):
     details: Mapped[dict] = mapped_column(JSON, default=dict)
     prev_hash: Mapped[str] = mapped_column(String(64), default="")
     hash: Mapped[str] = mapped_column(String(64), default="")
+
+
+class InviteCode(Base):
+    """Single-use, time-limited PHC invite code bound to a specific role and PHC."""
+
+    __tablename__ = "invite_codes"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    code_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    code_hint: Mapped[str] = mapped_column(String(12))
+    role: Mapped[str] = mapped_column(String(20), default="asha")
+    phc_id: Mapped[int] = mapped_column(ForeignKey("phcs.id"), index=True)
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    used_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+

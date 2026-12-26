@@ -49,13 +49,29 @@ def main():
             ctx_asha = browser.new_context()
             page = ctx_asha.new_page()
             page.goto(f"{BASE}/", wait_until="networkidle")
+            assert page.evaluate("getComputedStyle(document.querySelector('.login-hero')).borderRadius") == "20px"
+            # Face ID checkbox defaults unchecked; plain Sign in must NOT trigger a face scan prompt
+            assert not page.locator("input[type='checkbox']").first.is_checked()
             page.fill("input[autocomplete='username']", "asha1")
             page.fill("input[autocomplete='current-password']", "demo1234")
             page.click("button:has-text('लॉग इन'), button:has-text('Sign in')")
             page.wait_for_selector("text=Demo ASHA One")
+            assert page.locator(".bio-card").count() == 0
 
-            page.click("button.lang:has-text('English')")
+            # Verify Worker Profile modal opens with role badge & assigned PHC
+            page.click("button.btn-profile")
+            page.wait_for_selector("dialog .profile-role-badge")
+            page.wait_for_selector("dialog >> text=@asha1")
+            page.click("dialog button:has-text('बंद करा'), dialog button:has-text('Close'), dialog button:has-text('बंद करें')")
+
+            # Single-button language toggle (cycles mr -> hi -> en) & theme toggle (light -> dark)
+            for _ in range(3):
+                if "English" in page.locator("button.lang-cycle").inner_text():
+                    break
+                page.click("button.lang-cycle")
             page.wait_for_selector("text=New visit")
+            page.click("button.btn-theme")
+            assert page.evaluate("document.documentElement.dataset.theme") == "dark"
 
             # Register woman with consent
             page.click("button:has-text('Register a woman')")
@@ -74,6 +90,7 @@ def main():
             page.click("button:has-text('Read values')")
             page.wait_for_selector("text=BP 155/102")
             page.click("button:has-text('Yes, use this')")
+            page.locator("textarea[name='notes']").fill("Ankle oedema noted on home visit")
             page.click("button:has-text('Save visit')")
             page.wait_for_selector("text=High risk")
             page.wait_for_selector("text=Call 108")
@@ -156,6 +173,8 @@ def main():
             page.wait_for_selector("text=Td: Td-1")
             page.wait_for_selector("text=BCG, OPV-0")
             page.wait_for_selector("text=Low birth weight: 2.4 kg")
+            page.wait_for_selector("text=Ankle oedema noted on home visit")
+            assert page.locator(".spark").count() >= 1, "ASHA woman profile should display vitals trend chart"
 
             # Hold-to-confirm safety guard: quick click must NOT erase data; Cancel exits safely
             page.click("button:has-text('Take back permission')")
@@ -177,6 +196,8 @@ def main():
             opage.wait_for_selector("text=KavyaE2E")
 
             opage.click("button.case-card:has-text('KavyaE2E')")
+            opage.wait_for_selector("text=Ankle oedema noted on home visit")
+            assert opage.locator(".spark").count() >= 1
             opage.click("button:has-text('Approve referral')")
             opage.click("dialog button:has-text('Approve referral')")
             opage.wait_for_selector("text=Referral approved")
@@ -208,6 +229,24 @@ def main():
 
             apage.click("a[href='#/admin']")
             apage.wait_for_selector("text=System Readiness & Adapters", timeout=10000)
+
+            # Generate PHC invite code and activate a fresh ASHA account from Login
+            apage.click("button:has-text('Generate Invite Code')")
+            apage.wait_for_selector(".invite-banner strong", timeout=5000)
+            invite_code = apage.locator(".invite-banner strong").inner_text().strip()
+
+            ctx_new = browser.new_context()
+            npage = ctx_new.new_page()
+            npage.goto(f"{BASE}/", wait_until="networkidle")
+            npage.click("button:has-text('PHC'), button:has-text('Activate account')")
+            npage.wait_for_selector("dialog input[placeholder='PHC-XXXX-YYYY']")
+            npage.locator("dialog input").nth(0).fill(invite_code)
+            npage.locator("dialog input").nth(1).fill("Onboarded ASHA E2E")
+            npage.locator("dialog input").nth(2).fill("asha_onboard_e2e")
+            npage.locator("dialog input").nth(3).fill("9876543211")
+            npage.locator("dialog input[type='password']").fill("OnboardPass99")
+            npage.click("dialog button:has-text('Activate'), dialog button:has-text('सक्रिय')")
+            npage.wait_for_selector("text=Onboarded ASHA E2E", timeout=10000)
 
             browser.close()
 
