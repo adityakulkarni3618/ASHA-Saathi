@@ -1,22 +1,28 @@
+import hashlib
+
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .. import audit, ratelimit
 from ..config import get_settings
-from ..db import get_db
+from ..db import get_db, utcnow
 from ..deps import current_user
-from ..models import PHC, User
-from ..schemas import LoginIn, PasswordChangeIn
-from ..security import create_token, hash_password, verify_password
+from ..models import PHC, InviteCode, User
+from ..schemas import InviteActivateIn, LoginIn, PasswordChangeIn, ProfilePatchIn
+from ..security import create_token, decrypt, encrypt, hash_password, mask_phone, normalize_code, normalize_phone, subject_hash, verify_password
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 
 def user_view(u: User, db: Session) -> dict:
     phc = db.get(PHC, u.phc_id) if u.phc_id else None
-    return {"id": u.id, "username": u.username, "full_name": u.full_name, "role": u.role, "language": u.language,
-            "phc": None if not phc else {"id": phc.id, "name": phc.name, "block": phc.block, "district": phc.district}}
+    phone = decrypt(u.phone_enc) if u.phone_enc else None
+    return {
+        "id": u.id, "username": u.username, "full_name": u.full_name, "role": u.role, "language": u.language,
+        "phone_masked": mask_phone(phone),
+        "phc": None if not phc else {"id": phc.id, "name": phc.name, "block": phc.block, "district": phc.district},
+    }
 
 
 @router.post("/login")
@@ -47,3 +53,54 @@ def change_password(body: PasswordChangeIn, user: User = Depends(current_user), 
     audit.log(db, user, "password_changed", "user", str(user.id), {})
     db.commit()
     return {"ok": True}
+
+
+@router.patch("/profile")
+def update_profile(body: ProfilePatchIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    user.language = body.language
+    audit.log(db, user, "profile_updated", "user", str(user.id), {"language": body.language})
+    db.commit()
+    return user_view(user, db)
+
+
+@router.post("/activate", status_code=201)
+def activate_with_invite(body: InviteActivateIn, request: Request, db: Session = Depends(get_db)):
+    """Activate a new ASHA or PHC Officer account using a single-use admin invite code."""
+    ratelimit.check(f"activate:{request.client.host if request.client else 'x'}", 6, 60)
+    code_norm = normalize_code(body.invite_code)
+    if len(code_norm) < 6:
+        raise HTTPException(400, "Invalid, used, or expired invite code")
+    code_h = hashlib.sha256(code_norm.encode()).hexdigest()
+    inv = db.execute(select(InviteCode).where(InviteCode.code_hash == code_h)).scalar_one_or_none()
+    now = utcnow()
+    if inv is None or inv.used_at is not None or inv.expires_at < now or inv.role not in ("asha", "officer"):
+        audit.log(db, None, "invite_activate_failed", "invite", "", {})
+        db.commit()
+        raise HTTPException(400, "Invalid, used, or expired invite code")
+
+    uname = body.username.strip().lower()
+    if db.execute(select(User).where(User.username == uname)).scalar_one_or_none():
+        raise HTTPException(409, "Username already exists")
+
+    phone = normalize_phone(body.phone)
+    u = User(
+        username=uname,
+        password_hash=hash_password(body.password),
+        full_name=body.full_name.strip(),
+        role=inv.role,
+        phc_id=inv.phc_id,
+        phone_enc=encrypt(phone),
+        phone_hash=subject_hash(phone) if phone else None,
+        language=body.language,
+        active=True,
+    )
+    db.add(u)
+    db.flush()
+    inv.used_by_id = u.id
+    inv.used_at = now
+    s = get_settings()
+    minutes = s.token_minutes_asha if u.role == "asha" else s.token_minutes_officer
+    audit.log(db, u, "invite_activated", "invite", str(inv.id), {"role": u.role, "phc_id": u.phc_id, "phone_masked": mask_phone(phone)})
+    db.commit()
+    return {"token": create_token(u.id, u.role, minutes), "user": user_view(u, db)}
+

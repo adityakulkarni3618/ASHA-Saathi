@@ -1,8 +1,10 @@
 """Admin operations: PHC/village setup, ASHA & officer account management, and de-identified CSV exports."""
 import csv
+import hashlib
 import io
 import json
 import os
+from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
@@ -13,9 +15,9 @@ from .. import __version__, audit, services
 from ..config import get_settings
 from ..db import get_db, iso, utcnow
 from ..deps import require
-from ..models import PHC, AuditLog, Referral, SmsMessage, User, Village
-from ..schemas import IvrInboundIn, PhcCreateIn, PhcPatchIn, SmsInboundIn, UserCreateIn, UserPatchIn, VillageCreateIn
-from ..security import encrypt, hash_password, mask_phone, normalize_phone, subject_hash
+from ..models import PHC, AuditLog, InviteCode, Referral, SmsMessage, User, Village
+from ..schemas import InviteCreateIn, IvrInboundIn, PhcCreateIn, PhcPatchIn, SmsInboundIn, UserCreateIn, UserPatchIn, VillageCreateIn
+from ..security import encrypt, hash_password, mask_phone, new_code, normalize_code, normalize_phone, subject_hash
 from . import ivr as ivr_router
 from . import sms as sms_router
 
@@ -43,10 +45,12 @@ def system_readiness(user: User = Depends(require("admin")), db: Session = Depen
     s = get_settings()
     bind = db.get_bind()
     outbox = dict(db.execute(select(SmsMessage.status, func.count(SmsMessage.id)).group_by(SmsMessage.status)).all())
+    dialect = bind.dialect.name if bind is not None else "unknown"
     return {
         "version": __version__,
         "environment": s.environment,
-        "db_dialect": bind.dialect.name if bind is not None else "unknown",
+        "db_dialect": dialect,
+        "ephemeral_db_warning": s.is_production and dialect == "sqlite",
         "audit_chain": audit.verify_chain(db),
         "sla_minutes": s.sla_minutes,
         "background_worker": bool(s.run_background_worker),
@@ -287,3 +291,59 @@ def sim_ivr(
 ):
     """Admin-only interactive IVR simulator delegating to the real inbound IVR handler."""
     return ivr_router.inbound(body, format=format, x_webhook_secret=get_settings().sms_webhook_secret, db=db)
+
+
+def _invite_view(inv: InviteCode, phcs_by_id: dict[int, PHC]) -> dict:
+    phc = phcs_by_id.get(inv.phc_id)
+    now = utcnow()
+    status = "used" if inv.used_at is not None else ("expired" if inv.expires_at < now else "active")
+    return {
+        "id": inv.id,
+        "code_hint": inv.code_hint,
+        "role": inv.role,
+        "phc_id": inv.phc_id,
+        "phc_name": phc.name if phc else "",
+        "status": status,
+        "used_by_id": inv.used_by_id,
+        "used_at": iso(inv.used_at),
+        "expires_at": iso(inv.expires_at),
+        "created_at": iso(inv.created_at),
+    }
+
+
+@router.get("/invites")
+def list_invites(user: User = Depends(require("admin")), db: Session = Depends(get_db)):
+    """List PHC onboarding invite codes (no plaintext secret codes stored or returned)."""
+    rows = db.execute(select(InviteCode).order_by(InviteCode.id.desc()).limit(100)).scalars().all()
+    phcs = {p.id: p for p in db.execute(select(PHC)).scalars().all()}
+    return [_invite_view(inv, phcs) for inv in rows]
+
+
+@router.post("/invites", status_code=201)
+def create_invite(body: InviteCreateIn, user: User = Depends(require("admin")), db: Session = Depends(get_db)):
+    """Generate a single-use, expiring PHC invite code bound to a specific role and PHC."""
+    phc = db.get(PHC, body.phc_id)
+    if phc is None:
+        raise HTTPException(404, "PHC not found")
+    raw_part = new_code()
+    display_code = f"PHC-{raw_part[:4]}-{raw_part[4:]}"
+    norm = normalize_code(display_code)
+    code_h = hashlib.sha256(norm.encode()).hexdigest()
+    now = utcnow()
+    inv = InviteCode(
+        code_hash=code_h,
+        code_hint="…" + raw_part[-4:],
+        role=body.role,
+        phc_id=body.phc_id,
+        created_by_id=user.id,
+        expires_at=now + timedelta(days=body.expires_days),
+        created_at=now,
+    )
+    db.add(inv)
+    db.flush()
+    audit.log(db, user, "invite_created", "invite", str(inv.id), {"role": body.role, "phc_id": body.phc_id, "expires_days": body.expires_days})
+    db.commit()
+    res = _invite_view(inv, {phc.id: phc})
+    res["invite_code"] = display_code
+    return res
+

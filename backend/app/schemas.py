@@ -54,6 +54,7 @@ class VisitOp(BaseModel):
     td_dose: Literal["td1", "td2", "booster"] | None = None
     calcium_given: bool = False
     birth_doses_given: list[Literal["bcg", "opv0", "hepb"]] = Field(default_factory=list, max_length=5)
+    notes: str = Field(default="", max_length=500)
     entered_via: Literal["app", "voice", "sms", "ivr"] = "app"
     readback_confirmed: bool = True
     assisted: bool = False
@@ -167,3 +168,23 @@ class PublicWithdrawIn(BaseModel):
 class AmbulanceTapIn(BaseModel):
     woman_code: str = Field(min_length=4, max_length=16)
     visit_uuid: str | None = Field(default=None, max_length=64)
+
+
+class ProfilePatchIn(BaseModel):
+    language: Literal["mr", "hi", "en"]
+
+
+class InviteCreateIn(BaseModel):
+    role: Literal["asha", "officer"] = "asha"
+    phc_id: int
+    expires_days: int = Field(default=7, ge=1, le=90)
+
+
+class InviteActivateIn(BaseModel):
+    invite_code: str = Field(min_length=4, max_length=32)
+    username: str = Field(min_length=3, max_length=60)
+    password: str = Field(min_length=8, max_length=200)
+    full_name: str = Field(min_length=2, max_length=120)
+    phone: str | None = Field(default=None, max_length=20)
+    language: Literal["mr", "hi", "en"] = "mr"
+
