@@ -50,6 +50,10 @@ def main():
             page = ctx_asha.new_page()
             page.goto(f"{BASE}/", wait_until="networkidle")
             assert page.evaluate("getComputedStyle(document.querySelector('.login-hero')).borderRadius") == "20px"
+            # Mobile-first check on Login at 360px phone width
+            page.set_viewport_size({"width": 360, "height": 780})
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), "Login must not overflow 360px mobile"
+            page.set_viewport_size({"width": 1280, "height": 720})
             # Face ID checkbox defaults unchecked; plain Sign in must NOT trigger a face scan prompt
             assert not page.locator("input[type='checkbox']").first.is_checked()
             page.fill("input[autocomplete='username']", "asha1")
@@ -71,6 +75,10 @@ def main():
                 page.click("button.lang-cycle")
             page.wait_for_selector("text=New visit")
             assert page.evaluate("document.getElementById('conn').offsetWidth < 200"), "Online pill must stay compact"
+            page.set_viewport_size({"width": 360, "height": 780})
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), "ASHA Home must not overflow 360px mobile"
+            assert page.evaluate("getComputedStyle(document.querySelector('.mini-stats')).gridTemplateColumns.trim().split(/\\s+/).length === 1")
+            page.set_viewport_size({"width": 1280, "height": 720})
             page.click("button.mini-stat-btn:has-text('Attention')")
             page.wait_for_selector(".seg-btn.on:has-text('Attention')")
             page.click("nav.bottom a[href='#/']")
@@ -218,6 +226,12 @@ def main():
 
             opage.click("a[href='#/stats']")
             opage.wait_for_selector("text=PHC & Block Performance", timeout=10000)
+            opage.set_viewport_size({"width": 360, "height": 780})
+            assert opage.evaluate("getComputedStyle(document.querySelector('.stats')).gridTemplateColumns.trim().split(/\\s+/).length === 1")
+            opage.set_viewport_size({"width": 768, "height": 1024})
+            assert opage.evaluate("getComputedStyle(document.querySelector('.stats')).gridTemplateColumns.trim().split(/\\s+/).length === 2")
+            opage.set_viewport_size({"width": 1200, "height": 800})
+            assert opage.evaluate("getComputedStyle(document.querySelector('.stats')).gridTemplateColumns.trim().split(/\\s+/).length === 3")
 
             # 3. Admin Phone Simulator flow
             ctx_adm = browser.new_context()
