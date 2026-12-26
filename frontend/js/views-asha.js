@@ -1,8 +1,8 @@
 import { api, getSession } from "./api.js";
-import { getLang, t, tIn, symptomName, SPEECH_LANG } from "./i18n.js";
+import { LANGS, getLang, t, tIn, symptomName, SPEECH_LANG } from "./i18n.js";
 import { womenAll, womanGet, queueAll, kvGet } from "./db.js";
 import { state, registerWoman, recordVisit, recordDelivery, withdrawWoman, syncNow, retryFailed, dismissItem, prettyCode, refreshFromServer } from "./sync.js";
-import { h, field, riskTile, riskDot, reasonList, toast, confirmDialog, fmtDate, fmtAgo, codeBarcode, speakBtn, scanQrDialog, canScanQr, clear, initTabGlide, carePulse, withProgress } from "./ui.js";
+import { h, field, riskTile, riskDot, reasonList, toast, confirmDialog, fmtDate, fmtAgo, codeBarcode, speakBtn, scanQrDialog, canScanQr, clear, initTabGlide, carePulse, withProgress, vitalsSparkline } from "./ui.js";
 import { ALL_SYMPTOMS } from "./risk.js";
 import { parseOffline } from "./nlu.js";
 
@@ -62,7 +62,7 @@ export async function home(ctx) {
     attention.length ? h("div", { class: "stack" }, attention.map((w) => womanCard(w, ctx))) : h("p", { class: "empty" }, t("none_attention")),
     due.length ? [h("h2", null, t("due_revisits")), h("div", { class: "stack" }, due.map((w) => womanCard(w, ctx)))] : null,
     h("p", { class: "muted small" }, t("women_count", { n: women.length })),
-    h("p", null, h("a", { href: "#/status", class: "link" }, t("check_status_link"))));
+    h("button", { type: "button", class: "btn btn-secondary btn-xl", onclick: () => ctx.go("/status") }, t("check_status_link")));
 }
 
 // ----------------------------------------------------------------------------------------- women
@@ -172,10 +172,11 @@ export async function womanDetail(ctx, code) {
       } }, "👶 " + t("rec_delivery")) : null,
       h("button", { class: "btn btn-quiet", onclick: () => window.print() }, t("print_card"))),
     w.visits.length ? h("h2", null, t("history")) : null,
+    vitalsSparkline(w.visits.slice().reverse().map((v) => ({ sys: v.bp_sys, hb: v.hb }))),
     h("div", { class: "stack" }, w.visits.map((v) => h("div", { class: "card visit-row" },
       riskDot(v.risk.level, v.risk.uncertain),
       h("span", null, fmtDate(v.visit_date) + (v.visit_type === "pnc" ? ` · ${t("pnc_days_short", { n: v.postpartum_days ?? "?" })}` : v.weeks ? ` · ${t("weeks_short", { n: v.weeks })}` : "")),
-      h("span", { class: "muted" }, [v.bp_sys ? `BP ${v.bp_sys}/${v.bp_dia}` : null, v.hb ? `Hb ${v.hb}` : null, v.symptoms?.length ? v.symptoms.map((s) => symptomName(s)).join(", ") : null].filter(Boolean).join(" · ")),
+      h("span", { class: "muted" }, [v.bp_sys ? `BP ${v.bp_sys}/${v.bp_dia}` : null, v.hb ? `Hb ${v.hb}` : null, v.symptoms?.length ? v.symptoms.map((s) => symptomName(s)).join(", ") : null, v.notes || null].filter(Boolean).join(" · ")),
       h("span", { class: "chip" }, (v.entered_via ? v.entered_via + " · " : "") + (v.state === "queued" ? t("queued_state") : t("sent_state")))))),
     h("button", { class: "btn btn-danger-quiet no-print", onclick: async () => {
       if (await confirmDialog({ title: t("withdraw_title"), body: t("withdraw_body"), confirmLabel: t("withdraw_confirm"), danger: true, holdMs: 900 })) {
@@ -190,13 +191,18 @@ export async function register(ctx) {
   const consent = { mode: "spoken", language: getLang(), agreed: false, readback: false };
 
   const stepConsent = () => {
+    const idx = Math.max(0, LANGS.findIndex(([l]) => l === consent.language));
+    const [, curName] = LANGS[idx];
     clear(root).append(
-      h("button", { class: "btn btn-quiet", onclick: () => ctx.go("/") }, "‹ " + t("back")),
+      h("button", { type: "button", class: "btn btn-quiet", onclick: () => ctx.go("/") }, "‹ " + t("back")),
       h("h1", null, t("consent_title")), h("p", { class: "muted" }, t("consent_hint")),
       h("blockquote", { class: "script", lang: consent.language }, tIn(consent.language, "consent_script")),
-      speakBtn(() => tIn(consent.language, "consent_script"), () => consent.language),
-      initTabGlide(h("div", { class: "seg", role: "group" }, [["mr", "मराठी"], ["hi", "हिन्दी"], ["en", "English"]].map(([l, name]) =>
-        h("button", { class: "seg-btn" + (consent.language === l ? " on" : ""), onclick: () => { consent.language = l; stepConsent(); } }, name)))),
+      h("div", { class: "row" },
+        speakBtn(() => tIn(consent.language, "consent_script"), () => consent.language),
+        h("button", { type: "button", class: "btn btn-secondary", onclick: () => {
+          consent.language = LANGS[(idx + 1) % LANGS.length][0];
+          stepConsent();
+        } }, "🌐 " + curName + " ↻")),
       h("fieldset", { class: "fieldset" }, h("legend", null, t("consent_mode")),
         ["spoken", "assisted"].map((m) => h("label", { class: "choice" }, h("input", { type: "radio", name: "mode", checked: consent.mode === m, onchange: () => (consent.mode = m) }), t("mode_" + m)))),
       h("label", { class: "choice" }, h("input", { type: "checkbox", checked: consent.agreed, onchange: (e) => (consent.agreed = e.target.checked) }), t("ack_agreed")),
@@ -219,16 +225,18 @@ export async function register(ctx) {
     const abhaNote = h("p", { class: "muted small" });
     const err = h("p", { class: "error", role: "alert" });
     clear(root).append(
+      h("button", { type: "button", class: "btn btn-quiet", onclick: () => stepConsent() }, "‹ " + t("back")),
       h("h1", null, t("details_title")),
       field(t("name"), name), field(t("age"), age), field(t("village"), vil), field(t("phone"), phone, t("phone_hint")),
       field(t("abha"), abha, null), abhaNote,
-      h("button", { class: "btn btn-secondary", onclick: async () => {
+      h("button", { type: "button", class: "btn btn-secondary", onclick: (e) => withProgress(e.currentTarget, async () => {
         try { const r = await api("/api/integrations/abdm/lookup?abha=" + encodeURIComponent(abha.value)); if (r.found) { if (r.age) age.value = r.age; abhaNote.textContent = r.age ? t("abha_found", { age: r.age, hb: r.last_hb ?? "–" }) : (r.abha_ref || "OK"); } else abhaNote.textContent = t("abha_none"); }
-        catch { abhaNote.textContent = t("voice_offline"); } } }, t("abha_lookup")),
+        catch { abhaNote.textContent = t("voice_offline"); }
+      }) }, t("abha_lookup")),
       field(t("gravida"), gravida),
       h("label", { class: "choice" }, h("input", { type: "checkbox", onchange: (e) => (hrHistory = e.target.checked) }), t("high_risk_history")),
       err,
-      h("button", { class: "btn btn-primary btn-xl", onclick: async () => {
+      h("button", { type: "button", class: "btn btn-primary btn-xl", onclick: (e) => withProgress(e.currentTarget, async () => {
         if (!name.value.trim()) { err.textContent = t("v_name"); return; }
         const a = parseInt(age.value, 10);
         if (!(a >= 10 && a <= 60)) { err.textContent = t("v_age"); return; }
@@ -238,7 +246,7 @@ export async function register(ctx) {
           gravida: g && g >= 1 && g <= 20 ? g : null, high_risk_history: hrHistory,
           consent: { given: true, method: consent.mode, language: consent.language, read_back_confirmed: true, given_at: consent.at } });
         stepDone(op);
-      } }, t("save_register")));
+      }) }, t("save_register")));
   };
 
   const stepDone = (op) => {
@@ -364,6 +372,7 @@ export async function visitForm(ctx, preset) {
     [["", "td_none"], ["td1", "td_td1"], ["td2", "td_td2"], ["booster", "td_booster"]].map(([k, lbl]) => h("option", { value: k }, t(lbl))));
   let calcGiven = false;
   const birthChosen = new Set();
+  const notesIn = h("textarea", { class: "input", name: "notes", rows: 2, maxlength: 500, placeholder: t("visit_notes_hint"), "aria-label": t("visit_notes") });
   const birthWrap = h("div", { hidden: true },
     h("span", { class: "field-label" }, t("birth_doses")),
     h("div", { class: "chips" }, ["bcg", "opv0", "hepb"].map((d) =>
@@ -416,11 +425,12 @@ export async function visitForm(ctx, preset) {
     field(t("hb"), hb, t("hb_hint")),
     h("fieldset", { class: "fieldset" }, h("legend", null, t("symptoms")), chips),
     h("details", { class: "fieldset" },
-      h("summary", { style: "font-weight:700;cursor:pointer" }, t("prev_title")),
+      h("summary", { class: "btn-summary" }, t("prev_title")),
       field(t("ifa_given"), ifaIn, t("ifa_hint")),
       h("label", { class: "choice" }, h("input", { type: "checkbox", onchange: (e) => (calcGiven = e.target.checked) }), t("calcium_given")),
       field(t("td_dose"), tdSel),
       birthWrap),
+    field(t("visit_notes"), notesIn),
     h("label", { class: "choice" }, h("input", { type: "checkbox", onchange: (e) => (assisted = e.target.checked) }), t("assisted_visit")),
     err,
     h("button", { class: "btn btn-primary btn-xl", onclick: (e) => withProgress(e.currentTarget, async () => {
@@ -433,6 +443,7 @@ export async function visitForm(ctx, preset) {
         bp_sys: val(sys), bp_dia: val(dia), hb: val(hb),
         ifa_given: val(ifaIn), calcium_given: calcGiven, td_dose: tdSel.value || null,
         birth_doses_given: visitType === "pnc" ? [...birthChosen] : [],
+        notes: notesIn.value.trim(),
       };
       if ((v.bp_sys === null) !== (v.bp_dia === null)) { err.textContent = t("v_bp"); return; }
       if (!inRange(v.weeks, 1, 45) || !inRange(v.postpartum_days, 0, 42) || !inRange(v.bp_sys, 50, 300) || !inRange(v.bp_dia, 30, 200) || !inRange(v.hb, 3, 18) || !inRange(v.ifa_given, 0, 360) || (v.bp_sys !== null && v.bp_dia >= v.bp_sys)) { err.textContent = t("v_range"); return; }
@@ -477,7 +488,9 @@ export async function result(ctx) {
 export async function syncPage(ctx) {
   const q = await queueAll();
   const describe = (i) => (i.op.op === "create_woman" ? `${t("register_woman")}: ${i.op.display_name}` : i.op.op === "create_visit" ? `${t("new_visit")}: ${prettyCode(i.op.woman_code)}` : i.op.op === "record_delivery" ? `${t("rec_delivery")}: ${prettyCode(i.op.woman_code)}` : `${t("withdraw")}: ${prettyCode(i.op.woman_code)}`);
-  return h("section", { class: "page" }, h("h1", null, t("sync_title")),
+  return h("section", { class: "page" },
+    h("button", { type: "button", class: "btn btn-quiet", onclick: () => ctx.go("/") }, "‹ " + t("back")),
+    h("h1", null, t("sync_title")),
     h("p", { class: state.online ? "ok" : "muted" }, state.online ? t("online") : t("offline")),
     h("p", { class: "muted" }, state.lastSync ? t("last_sync", { t: fmtAgo(state.lastSync) }) : t("last_sync_never")),
     h("div", { class: "row" },
