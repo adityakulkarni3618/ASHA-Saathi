@@ -644,6 +644,29 @@ def test_session_revocation_backoff_delta_sync_and_cron(client, asha, officer, a
     assert cron.status_code == 200 and "escalated" in cron.json() and "sms_sent" in cron.json()
 
 
+def test_static_ui_i18n_json_parity(client):
+    import json
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2] / "frontend"
+    maps = {}
+    for code in ("en", "mr", "hi"):
+        p = root / "i18n" / f"{code}.json"
+        assert p.exists(), f"Missing {p}"
+        data = json.loads(p.read_text(encoding="utf-8"))
+        assert isinstance(data, dict) and len(data) >= 150
+        assert "severe_headache" not in data and "bp_severe" not in data
+        maps[code] = data
+
+    assert set(maps["en"]) == set(maps["mr"]) == set(maps["hi"])
+    sw_txt = (root / "sw.js").read_text(encoding="utf-8")
+    for code in ("en", "mr", "hi"):
+        assert f'"/i18n/{code}.json"' in sw_txt
+        r = client.get(f"/i18n/{code}.json")
+        assert r.status_code == 200 and r.json()["app_name"]
+
+
+
 
 
 
