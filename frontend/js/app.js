@@ -1,5 +1,5 @@
 import { api, ApiError, events, getSession, loadSession, saveSession, clearSession } from "./api.js";
-import { LANGS, getLang, setLang, t } from "./i18n.js";
+import { LANGS, getLang, setLang, t, initI18n } from "./i18n.js";
 import { kvGet, kvSet, queueAll, rawReadAll, wipe } from "./db.js";
 import { initVault, hasPinEnabled, isVaultLocked, lockVault, unlockWithPin, enablePin, disablePin, resetVaultState } from "./crypto.js";
 import { bus, state, startSync, refreshCounts, refreshFromServer, syncNow } from "./sync.js";
@@ -571,6 +571,7 @@ setInterval(() => {
 }, 5000);
 
 (async () => {
+  await initI18n();
   document.documentElement.lang = getLang();
   if ("serviceWorker" in navigator) {
     const showUpdateBanner = () => {
