@@ -4,8 +4,8 @@ Interactive docs at `/docs` (OpenAPI). Summary:
 
 | Method & path | Who | Purpose |
 |---|---|---|
-| `POST /api/auth/login` · `GET /api/auth/me` · `PATCH /api/auth/profile` · `POST /api/auth/password` · `POST /api/auth/activate` | all | sign in; current user; update profile language; change password; activate via invite code |
-| `GET /api/bootstrap` | ASHA | her women + villages for offline use |
+| `POST /api/auth/login` · `GET /api/auth/me` · `PATCH /api/auth/profile` · `POST /api/auth/password` · `POST /api/auth/logout-all` · `POST /api/auth/activate` | all | sign in; current user; update profile language; change password; revoke other sessions; activate via invite code |
+| `GET /api/bootstrap?since=` | ASHA | her women + villages for offline use (supports incremental delta sync) |
 | `POST /api/sync` | ASHA | idempotent batch: `create_woman`, `create_visit`, `record_delivery`, `withdraw_consent` |
 | `GET /api/women`, `/api/women/{code}` | ASHA | her women |
 | `POST /api/voice/parse` | ASHA | dictation → fields + read-back text |
@@ -16,8 +16,8 @@ Interactive docs at `/docs` (OpenAPI). Summary:
 | `POST /api/referrals/{id}/outcome` | ASHA/officer/admin | close the referral loop (`arrived`, `treated_phc`, `referred_fru`, `delivered`, `lost_to_followup`) |
 | `GET /api/watchlist` · `/api/stats` · `/api/stats/phcs` | officer/admin | follow-up list; programme numbers; per-PHC/block supervisor breakdown |
 | `GET /api/audit` · `/api/audit/verify` | officer/admin | audit trail; chain check |
-| `GET /api/outbox` · `POST /api/sla/run` | admin | SMS outbox; run escalation now |
-| `GET/POST /api/admin/users`, `/villages`, `/phcs`, `/invites` · `GET /api/admin/system` | admin | manage ASHAs, officers, villages, single-use invite codes; secret-free readiness check |
+| `GET /api/outbox` · `POST /api/sla/run` · `POST /api/sla/cron` | admin / cron (`X-Webhook-Secret`) | SMS outbox; run escalation + dispatch now |
+| `GET/POST /api/admin/users`, `POST .../users/{id}/revoke`, `/villages`, `/phcs`, `/invites` · `GET /api/admin/system` | admin | manage ASHAs, officers, session revocation, villages, invite codes; readiness check |
 | `GET /api/admin/export/referrals.csv`, `/handover.csv`, `/audit.csv` | officer/admin | de-identified CSV exports & officer shift handover list |
 | `GET /api/public/status/{code}` | anyone | one status word |
 | `POST /api/public/withdraw` | anyone (code + registered mobile) | self-service data erasure |

@@ -1,15 +1,16 @@
 """Everything an ASHA uses: her women, the offline-safe sync endpoint, voice parsing, ABDM lookup."""
+from datetime import datetime, timedelta
 from functools import lru_cache
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
-from sqlalchemy import select
-from sqlalchemy.orm import Session
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from sqlalchemy import or_, select
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from .. import audit, nlu, services
-from ..db import get_db
+from ..db import get_db, iso, utcnow
 from ..deps import require
 from ..integrations import abdm
-from ..models import User, Village, Woman
+from ..models import Referral, User, Village, Visit, Woman
 from ..risk import ALL_SYMPTOMS
 from ..schemas import AmbulanceTapIn, SyncIn, VoiceParseIn
 from ..security import subject_hash
@@ -26,14 +27,60 @@ def _whisper_model():
 
 
 @router.get("/bootstrap")
-def bootstrap(user: User = Depends(require("asha")), db: Session = Depends(get_db)):
-    """Everything the phone needs to work offline: her women with visit history and her PHC's villages."""
-    women = db.execute(select(Woman).where(Woman.asha_id == user.id).order_by(Woman.display_name)).scalars().all()
+def bootstrap(
+    since: str | None = Query(default=None),
+    user: User = Depends(require("asha")),
+    db: Session = Depends(get_db),
+):
+    """Everything the phone needs to work offline: her women with visit history and her PHC's villages.
+    When `since` (ISO timestamp) is passed, returns only changed women plus `active_codes` for deletion sync."""
+    now = utcnow()
+    since_dt = None
+    if since:
+        try:
+            dt = datetime.fromisoformat(since.strip().replace("Z", "+00:00"))
+            if dt.tzinfo is not None:
+                dt = (dt - dt.utcoffset()).replace(tzinfo=None)
+            since_dt = dt - timedelta(seconds=5)  # slight clock-skew guard
+        except ValueError:
+            since_dt = None
+
+    active_codes = db.execute(select(Woman.code).where(Woman.asha_id == user.id)).scalars().all()
+    q = (
+        select(Woman)
+        .options(
+            joinedload(Woman.village),
+            selectinload(Woman.visits).selectinload(Visit.referral),
+        )
+        .where(Woman.asha_id == user.id)
+        .order_by(Woman.display_name)
+    )
+    if since_dt is not None:
+        changed_ref_ids = select(Referral.woman_id).where(
+            or_(
+                Referral.created_at >= since_dt,
+                Referral.decided_at >= since_dt,
+                Referral.outcome_at >= since_dt,
+                Referral.escalated_at >= since_dt,
+            )
+        )
+        q = q.where(
+            or_(
+                Woman.consent_at >= since_dt,
+                Woman.last_visit_at >= since_dt,
+                Woman.delivery_date >= since_dt,
+                Woman.id.in_(changed_ref_ids),
+            )
+        )
+    women = db.execute(q).scalars().unique().all()
     villages = db.execute(select(Village).where(Village.phc_id == user.phc_id).order_by(Village.name)).scalars().all()
     return {
         "women": [services.woman_view(w, with_visits=True) for w in women],
         "villages": [{"id": v.id, "name": v.name} for v in villages],
         "symptoms": ALL_SYMPTOMS,
+        "server_time": iso(now),
+        "incremental": since_dt is not None,
+        "active_codes": active_codes,
     }
 
 
@@ -87,7 +134,12 @@ def sync(body: SyncIn, user: User = Depends(require("asha")), db: Session = Depe
 
 @router.get("/women")
 def list_women(user: User = Depends(require("asha")), db: Session = Depends(get_db)):
-    rows = db.execute(select(Woman).where(Woman.asha_id == user.id).order_by(Woman.display_name)).scalars().all()
+    rows = db.execute(
+        select(Woman)
+        .options(joinedload(Woman.village), selectinload(Woman.visits).selectinload(Visit.referral))
+        .where(Woman.asha_id == user.id)
+        .order_by(Woman.display_name)
+    ).scalars().unique().all()
     return [services.woman_view(w) for w in rows]
 
 
