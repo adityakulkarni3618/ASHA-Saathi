@@ -2,7 +2,7 @@ import { api, getSession } from "./api.js";
 import { LANGS, getLang, t, tIn, symptomName, SPEECH_LANG } from "./i18n.js";
 import { womenAll, womanGet, queueAll, kvGet } from "./db.js";
 import { state, registerWoman, recordVisit, recordDelivery, withdrawWoman, syncNow, retryFailed, dismissItem, prettyCode, refreshFromServer } from "./sync.js";
-import { h, field, riskTile, riskDot, reasonList, toast, confirmDialog, fmtDate, fmtAgo, codeBarcode, speakBtn, scanQrDialog, canScanQr, clear, initTabGlide, carePulse, withProgress, vitalsSparkline } from "./ui.js";
+import { h, field, riskTile, riskDot, reasonList, toast, confirmDialog, fmtDate, fmtAgo, codeBarcode, speakBtn, scanQrDialog, canScanQr, clear, initTabGlide, carePulse, withProgress, vitalsSparkline, uiIcon } from "./ui.js";
 import { ALL_SYMPTOMS } from "./risk.js";
 import { parseOffline } from "./nlu.js";
 
@@ -43,33 +43,34 @@ export async function home(ctx) {
   return h("section", { class: "page" },
     h("div", { class: "row", style: "justify-content:space-between;align-items:center" },
       h("h1", null, t("hello", { name: ctx.user.full_name })),
-      state.online ? h("button", { class: "btn btn-quiet", onclick: async () => { await refreshFromServer(); ctx.render(); } }, t("refresh_status")) : null),
+      state.online ? h("button", { type: "button", class: "btn btn-quiet btn-refresh-pill", onclick: (e) => withProgress(e.currentTarget, async () => { await refreshFromServer(); ctx.render(); }) }, uiIcon("refresh"), t("refresh_status")) : null),
     h("div", { class: "mini-stats" },
-      h("div", { class: "mini-stat" }, h("strong", null, women.length), h("span", null, t("stat_total"))),
-      h("div", { class: "mini-stat" }, h("strong", { class: attention.length ? "error" : "" }, attention.length), h("span", null, t("stat_attention"))),
-      h("div", { class: "mini-stat" }, h("strong", null, totalDue), h("span", null, t("stat_due")))),
+      h("button", { type: "button", class: "mini-stat mini-stat-btn", onclick: () => ctx.go("/women") }, h("strong", null, women.length), h("span", null, t("stat_total"))),
+      h("button", { type: "button", class: "mini-stat mini-stat-btn", onclick: () => ctx.go("/women?filter=attention") }, h("strong", { class: attention.length ? "error" : "" }, attention.length), h("span", null, t("stat_attention"))),
+      h("button", { type: "button", class: "mini-stat mini-stat-btn", onclick: () => ctx.go("/women?filter=due") }, h("strong", null, totalDue), h("span", null, t("stat_due")))),
     h("div", { class: "actions" },
       h("button", { class: "btn btn-primary btn-xl", onclick: () => ctx.go("/visit") }, t("new_visit")),
       h("button", { class: "btn btn-secondary btn-xl", onclick: () => ctx.go("/register") }, t("register_woman"))),
     toEscort.length ? [h("h2", null, t("help_escort")), h("div", { class: "stack" }, toEscort.map((w) => womanCard(w, ctx)))] : null,
+    h("h2", null, t("needs_attention")),
+    attention.length ? h("div", { class: "stack" }, attention.map((w) => womanCard(w, ctx))) : h("p", { class: "empty" }, t("none_attention")),
     phcUpdates.length ? [h("h2", null, t("phc_updates")), h("div", { class: "stack" }, phcUpdates.map((w) => {
       const ref = w.visits[0].referral;
       return h("button", { class: "card woman-card", onclick: () => ctx.go("/woman/" + w.code) },
         h("span", { class: "woman-main" }, h("strong", null, w.display_name), h("span", { class: "muted small" }, ref.decision_note || fmtAgo(ref.decided_at))),
         h("span", { class: "chip" }, t(ref.status)));
     }))] : null,
-    h("h2", null, t("needs_attention")),
-    attention.length ? h("div", { class: "stack" }, attention.map((w) => womanCard(w, ctx))) : h("p", { class: "empty" }, t("none_attention")),
     due.length ? [h("h2", null, t("due_revisits")), h("div", { class: "stack" }, due.map((w) => womanCard(w, ctx)))] : null,
     h("p", { class: "muted small" }, t("women_count", { n: women.length })),
     h("button", { type: "button", class: "btn btn-secondary btn-xl", onclick: () => ctx.go("/status") }, t("check_status_link")));
 }
 
 // ----------------------------------------------------------------------------------------- women
-export async function womenList(ctx) {
+export async function womenList(ctx, initialFilter = "all") {
   const all = (await womenAll()).sort((a, b) => a.display_name.localeCompare(b.display_name));
   const list = h("div", { class: "stack" });
-  let filter = "all", query = "";
+  let filter = ["all", "attention", "due"].includes(initialFilter) ? initialFilter : "all";
+  let query = "";
   const draw = () => {
     clear(list);
     const m = all.filter((w) => {
