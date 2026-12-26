@@ -437,6 +437,141 @@ def test_shift_handover_csv_export_and_deidentification(client, asha, officer):
     assert "HandoverSecret" not in csv_r.text and "9777000111" not in csv_r.text
 
 
+def test_profile_update_and_phc_invite_onboarding(client, asha, admin):
+    # Profile view includes masked phone & PHC metadata; language updates persist
+    me0 = client.get("/api/auth/me", headers=asha)
+    assert me0.status_code == 200 and "phone_masked" in me0.json() and me0.json()["phc"] is not None
+    upd = client.patch("/api/auth/profile", json={"language": "hi"}, headers=asha)
+    assert upd.status_code == 200 and upd.json()["language"] == "hi"
+    assert client.get("/api/auth/me", headers=asha).json()["language"] == "hi"
+
+    # Non-admin cannot create invites
+    phc_id = me0.json()["phc"]["id"]
+    assert client.post("/api/admin/invites", json={"role": "asha", "phc_id": phc_id}, headers=asha).status_code == 403
+
+    # Admin generates single-use PHC invite; list endpoint never leaks plaintext code
+    inv_r = client.post("/api/admin/invites", json={"role": "asha", "phc_id": phc_id, "expires_days": 7}, headers=admin)
+    assert inv_r.status_code == 201
+    code = inv_r.json()["invite_code"]
+    assert code.startswith("PHC-")
+    lst = client.get("/api/admin/invites", headers=admin)
+    assert lst.status_code == 200 and code not in lst.text
+    assert any(row["status"] == "active" and row["code_hint"].startswith("…") for row in lst.json())
+
+    # New worker activates with normalized/lowercase code
+    act = client.post("/api/auth/activate", json={
+        "invite_code": code.lower().replace("-", " "),
+        "username": "new_asha_99",
+        "password": "mySecretPass99",
+        "full_name": "Priya Onboard",
+        "phone": "9876504321",
+        "language": "mr",
+    })
+    assert act.status_code == 201
+    body = act.json()
+    assert body["user"]["role"] == "asha" and body["user"]["phc"]["id"] == phc_id
+    assert body["user"]["phone_masked"] == "XXXXXX4321"
+    assert body["token"]
+
+    # Reuse of spent invite code fails cleanly
+    reuse = client.post("/api/auth/activate", json={
+        "invite_code": code,
+        "username": "attacker_user",
+        "password": "mySecretPass99",
+        "full_name": "Attacker",
+    })
+    assert reuse.status_code == 400
+    assert any(row["status"] == "used" for row in client.get("/api/admin/invites", headers=admin).json())
+
+
+def test_face_descriptor_matcher_and_camera_policy(client):
+    import json
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    # Camera must be allowed on self so live QR and Face ID scanners work
+    hz = client.get("/healthz")
+    assert "camera=(self)" in hz.headers.get("permissions-policy", "")
+
+    if shutil.which("node"):
+        face_js = (Path(__file__).resolve().parents[2] / "frontend" / "js" / "face.js").as_uri()
+        script = (
+            f"import {{ analyzePatch, bestMatchScore }} from '{face_js}';"
+            "const blank = new Float32Array(256).fill(10);"
+            "const symFace = new Float32Array(256);"
+            "const shifted = new Float32Array(256);"
+            "const other = new Float32Array(256);"
+            "for (let y=0;y<16;y++) for (let x=0;x<16;x++) {"
+            "  const dx = Math.abs(x - 7.5), dy = Math.abs(y - 7.5);"
+            "  const v = 130 - dx*8 - dy*5 + ((y===5 && (x===5||x===10)) ? -45 : 0);"
+            "  symFace[y*16+x] = v;"
+            "  shifted[y*16+x] = v * 0.92 + 12;"
+            "  other[y*16+x] = (x < 8 ? 40 : 210) + y*2;"
+            "}"
+            "const aBlank = analyzePatch(blank, 16);"
+            "const a1 = analyzePatch(symFace, 16);"
+            "const a2 = analyzePatch(shifted, 16);"
+            "const aOther = analyzePatch(other, 16);"
+            "console.log(JSON.stringify({"
+            "  blankOk: aBlank.ok, fOk: a1.ok, sym: a1.sym,"
+            "  sameScore: bestMatchScore(a2.vec, [a1.vec]),"
+            "  otherScore: bestMatchScore(aOther.vec, [a1.vec])"
+            "}));"
+        )
+        out = subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True, text=True, check=True)
+        res = json.loads(out.stdout)
+        assert res["blankOk"] is False and res["fOk"] is True
+        assert res["sym"] >= 0.8 and res["sameScore"] >= 0.95 and res["otherScore"] < 0.72
+
+
+def test_visit_notes_privacy_and_preflight_sqlite_warning(client, asha, officer, monkeypatch):
+    from app import preflight
+    from app.config import Settings
+
+    # 1. Clinical notes sync cleanly and reach officer review, never audit log / metrics / CSV
+    reg = sync(client, asha, woman_op(code="NOTE2345"))
+    code = reg[0]["data"]["code"]
+    secret_note = "Pedal oedema noticed bilaterally; advised left-lateral rest"
+    v_res = sync(client, asha, {
+        **visit_op(code, bp_sys=152, bp_dia=98, symptoms=["severe_headache"]),
+        "notes": secret_note,
+    })
+    assert v_res[0]["status"] == "ok" and v_res[0]["data"]["notes"] == secret_note
+
+    w = client.get(f"/api/women/{code}", headers=asha).json()
+    assert w["visits"][0]["notes"] == secret_note
+
+    q = client.get("/api/referrals?status=pending", headers=officer).json()
+    match = next(c for c in q if c["woman"]["code"] == code)
+    assert match["visit"]["notes"] == secret_note
+
+    for path, hdrs in [
+        ("/api/audit", officer),
+        ("/api/admin/export/referrals.csv", officer),
+        ("/api/admin/export/handover.csv", officer),
+        ("/metrics", None),
+    ]:
+        resp = client.get(path, headers=hdrs or {})
+        assert resp.status_code == 200 and secret_note not in resp.text
+
+    # 2. Preflight detects SQLite warning in production & normalizes postgres:// URLs
+    s = Settings(
+        environment="production",
+        database_url="postgres://user:pass@host:5432/asha",
+        secret_key="x" * 40,
+        sms_webhook_secret="strong-hook-secret",
+    )
+    assert s.sqlalchemy_database_url == "postgresql://user:pass@host:5432/asha"
+    monkeypatch.setattr(preflight, "get_settings", lambda: s)
+    pf = preflight.check_preflight()
+    assert pf["ephemeral_sqlite_warning"] is True
+    assert set(pf["adapters"]) == {"sms", "phc", "abdm"}
+
+
+
+
+
 
 
 
