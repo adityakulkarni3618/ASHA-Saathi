@@ -51,7 +51,13 @@ function openPasswordDialog() {
         err.textContent = "";
         if (nw.value.length < 8) { err.textContent = t("pw_new"); return; }
         try {
-          await api("/api/auth/password", { method: "POST", body: { current_password: cur.value, new_password: nw.value } });
+          const pwRes = await api("/api/auth/password", { method: "POST", body: { current_password: cur.value, new_password: nw.value } });
+          if (pwRes?.token) {
+            const curSess = await getSession();
+            if (curSess) await saveSession({ ...curSess, token: pwRes.token });
+            const bp = await kvGet("bio_pairing").catch(() => null);
+            if (bp?.user?.id === ctx.user?.id) await kvSet("bio_pairing", { ...bp, token: pwRes.token });
+          }
           dlg.close(); dlg.remove(); toast(t("pw_saved"), "ok");
         } catch (errRes) { err.textContent = errRes.message; }
       }) }, t("save"))));
@@ -155,6 +161,18 @@ async function openProfileDialog() {
     h("div", { class: "profile-actions" },
       h("button", { type: "button", class: "btn btn-secondary", onclick: () => { dlg.close(); dlg.remove(); openPasswordDialog(); } }, "🔑 " + t("change_pw")),
       u.role === "asha" && !isVaultLocked() ? h("button", { type: "button", class: "btn btn-secondary", onclick: () => { dlg.close(); dlg.remove(); openPinDialog(); } }, "🔒 " + t("pin_btn")) : null,
+      h("button", { type: "button", class: "btn btn-quiet", onclick: (e) => withProgress(e.currentTarget, async () => {
+        try {
+          const r = await api("/api/auth/logout-all", { method: "POST" });
+          if (r?.token) {
+            const curSess = await getSession();
+            if (curSess) await saveSession({ ...curSess, token: r.token });
+            const bp = await kvGet("bio_pairing").catch(() => null);
+            if (bp?.user?.id === u.id) await kvSet("bio_pairing", { ...bp, token: r.token });
+          }
+          toast(t("sessions_revoked_ok"), "ok");
+        } catch (ex) { toast(ex.network ? t("voice_offline") : ex.message, "err"); }
+      }) }, "🛡️ " + t("logout_others_btn")),
       h("button", { type: "button", class: "btn btn-danger-quiet", onclick: () => { dlg.close(); dlg.remove(); signOut(false); } }, t("sign_out"))),
     h("div", { class: "row", style: "margin-top:.75rem" },
       h("button", { type: "button", class: "btn btn-quiet", onclick: () => { dlg.close(); dlg.remove(); } }, t("close"))));
@@ -547,12 +565,20 @@ setInterval(() => {
 (async () => {
   document.documentElement.lang = getLang();
   if ("serviceWorker" in navigator) {
+    const showUpdateBanner = () => {
+      if (document.getElementById("sw-update-banner")) return;
+      document.body.append(h("div", { id: "sw-update-banner", class: "update-banner no-print", role: "status" },
+        h("span", null, "🔄 " + t("sw_update_ready")),
+        h("button", { type: "button", onclick: () => location.reload() }, t("refresh_now"))));
+    };
     const hadController = !!navigator.serviceWorker.controller;
-    let reloaded = false;
     navigator.serviceWorker.addEventListener("controllerchange", () => {
-      if (hadController && !reloaded) { reloaded = true; location.reload(); }
+      if (hadController) showUpdateBanner();
     });
-    navigator.serviceWorker.register("/sw.js").then((reg) => reg.update().catch(() => {})).catch(() => {});
+    navigator.serviceWorker.register("/sw.js").then((reg) => {
+      if (reg.waiting && hadController) showUpdateBanner();
+      reg.update().catch(() => {});
+    }).catch(() => {});
   }
   await initVault();
   const s = await loadSession();
