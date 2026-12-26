@@ -180,14 +180,29 @@ export function refreshFromServer() {
 async function doRefresh() {
   if (!navigator.onLine || !getSession() || getSession().user.role !== "asha" || isVaultLocked()) { await refreshCounts(); return; }
   try {
-    const data = await api("/api/bootstrap");
+    const existing = await womenAll();
+    const lastBoot = existing.length ? await kvGet("lastBootstrapAt") : null;
+    const url = lastBoot ? `/api/bootstrap?since=${encodeURIComponent(lastBoot)}` : "/api/bootstrap";
+    const data = await api(url);
     await kvSet("villages", data.villages);
     const queue = await queueAll();
     const withdrawing = new Set(queue.filter((i) => i.op.op === "withdraw_consent").map((i) => i.op.woman_code));
-    const serverWomen = data.women.filter((w) => !withdrawing.has(w.code)).map((w) => ({ ...w, local: false, visits: w.visits.map((v) => ({ ...v, state: "sent" })) }));
+    const deltaWomen = data.women.filter((w) => !withdrawing.has(w.code)).map((w) => ({ ...w, local: false, visits: w.visits.map((v) => ({ ...v, state: "sent" })) }));
+    let serverWomen;
+    if (data.incremental && Array.isArray(data.active_codes)) {
+      const activeSet = new Set(data.active_codes);
+      const mergedMap = new Map();
+      for (const w of existing) {
+        if (!w.local && activeSet.has(w.code) && !withdrawing.has(w.code)) mergedMap.set(w.code, w);
+      }
+      for (const w of deltaWomen) mergedMap.set(w.code, w);
+      serverWomen = [...mergedMap.values()].sort((a, b) => (a.display_name || "").localeCompare(b.display_name || ""));
+    } else {
+      serverWomen = deltaWomen;
+    }
     const byUuid = new Map(serverWomen.map((w) => [w.client_uuid, w]));
     const byCode = new Map(serverWomen.map((w) => [w.code, w]));
-    const local = new Map((await womenAll()).map((w) => [w.code, w]));
+    const local = new Map(existing.map((w) => [w.code, w]));
     for (const item of queue) {
       if (item.op.op === "create_woman" && !byUuid.has(item.op.client_uuid) && local.has(item.op.code)) serverWomen.push(local.get(item.op.code));
     }
@@ -209,6 +224,7 @@ async function doRefresh() {
       }
     }
     await womenReplace(serverWomen);
+    if (data.server_time) await kvSet("lastBootstrapAt", data.server_time);
     bus.dispatchEvent(new Event("data"));
     await kvSet("lastSync", new Date().toISOString());
   } catch (e) {

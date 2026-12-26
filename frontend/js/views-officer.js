@@ -270,6 +270,21 @@ export async function queue(ctx, status = "pending") {
     },
   }, soundOn ? "🔔 Sound: On" : "🔇 Sound: Off") : null;
 
+  const notifyEnabled = () => typeof Notification !== "undefined" && Notification.permission === "granted" && localStorage.getItem("officer_notify") !== "off";
+  const notifyBtn = status === "pending" && typeof Notification !== "undefined" ? h("button", {
+    type: "button",
+    class: "btn btn-quiet",
+    onclick: async () => {
+      if (Notification.permission === "default") await Notification.requestPermission().catch(() => {});
+      const on = Notification.permission === "granted" && localStorage.getItem("officer_notify") === "off"
+        ? (localStorage.setItem("officer_notify", "on"), true)
+        : Notification.permission === "granted" ? (localStorage.setItem("officer_notify", "off"), false) : false;
+      notifyBtn.textContent = notifyEnabled() ? "🚨 Alerts: On" : "🔕 Alerts: Off";
+      if (Notification.permission === "denied") toast("Browser notifications blocked in site settings", "err");
+      else if (on) toast("Critical desktop notifications enabled", "ok");
+    },
+  }, notifyEnabled() ? "🚨 Alerts: On" : "🔕 Alerts: Off") : null;
+
   const handoverBtn = status !== "rejected" ? h("button", { class: "btn btn-secondary", onclick: () => downloadCsv("/api/admin/export/handover.csv", "asha-saathi-shift-handover.csv") }, "Shift Handover CSV") : null;
 
   root.append(
@@ -279,6 +294,7 @@ export async function queue(ctx, status = "pending") {
         liveChip),
       h("div", { class: "row", style: "margin:0" },
         status === "pending" ? soundBtn : null,
+        notifyBtn,
         handoverBtn,
         status !== "pending" ? h("button", { class: "btn btn-secondary", onclick: () => downloadCsv("/api/admin/export/referrals.csv", "asha-saathi-referrals.csv") }, "Export CSV") : null)),
     h("div", { class: "row" }, searchIn, filterRow),
@@ -303,6 +319,9 @@ export async function queue(ctx, status = "pending") {
         if (isNewCase || isNewCritical) {
           playAlertChime(isNewCritical);
           toast(isNewCritical ? "CRITICAL referral arrived!" : "New case waiting in review queue", isNewCritical ? "err" : "ok");
+          if (isNewCritical && notifyEnabled()) {
+            try { new Notification("ASHA Saathi: CRITICAL Referral", { body: "Immediate PHC review required in queue.", tag: "asha-critical" }); } catch {}
+          }
         } else if (isNewEsc) {
           playAlertChime(false);
           toast("Referral escalated (SLA overdue)", "err");
@@ -497,10 +516,15 @@ export async function adminView(ctx) {
         h("td", null, u.id), h("td", { class: "mono" }, u.username), h("td", null, u.full_name), h("td", null, u.role),
         h("td", null, phcs.find((p) => p.id === u.phc_id)?.name || "–"), h("td", null, u.language),
         h("td", { class: u.active ? "ok" : "error" }, u.active ? "Active" : "Disabled"),
-        h("td", null, h("button", { class: "btn btn-quiet", onclick: async () => {
-          try { await api(`/api/admin/users/${u.id}`, { method: "PATCH", body: { active: !u.active } }); toast("Updated", "ok"); ctx.render(); }
-          catch (e) { toast(e.message, "err"); }
-        } }, u.active ? "Disable" : "Enable")))))),
+        h("td", null, h("div", { class: "row", style: "margin:0;gap:.35rem" },
+          h("button", { class: "btn btn-quiet", onclick: async () => {
+            try { await api(`/api/admin/users/${u.id}`, { method: "PATCH", body: { active: !u.active } }); toast("Updated", "ok"); ctx.render(); }
+            catch (e) { toast(e.message, "err"); }
+          } }, u.active ? "Disable" : "Enable"),
+          h("button", { class: "btn btn-quiet", onclick: async () => {
+            try { await api(`/api/admin/users/${u.id}/revoke`, { method: "POST" }); toast(`Revoked active sessions for ${u.username}`, "ok"); }
+            catch (e) { toast(e.message, "err"); }
+          } }, "Revoke"))))))),
     h("h2", null, "Villages"),
     h("div", { class: "row" }, vName, vPhc, h("button", { class: "btn btn-secondary", onclick: async () => {
       try { await api("/api/admin/villages", { method: "POST", body: { name: vName.value, phc_id: Number(vPhc.value) } }); toast("Village added", "ok"); ctx.render(); }

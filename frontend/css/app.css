@@ -478,6 +478,16 @@ html[data-theme="dark"] .login-card {
   background: var(--surface-soft); border: 1.5px solid var(--brand); border-radius: 12px;
   padding: .75rem 1rem; margin: .5rem 0; display: flex; align-items: center; justify-content: space-between; gap: .75rem; flex-wrap: wrap;
 }
+.update-banner {
+  position: fixed; left: 50%; bottom: 4.6rem; transform: translateX(-50%); z-index: 55;
+  display: flex; align-items: center; gap: .75rem; padding: .55rem .9rem;
+  border-radius: 999px; background: var(--brand); color: #fff;
+  box-shadow: 0 12px 28px rgba(0,0,0,.28); font-size: .88rem; font-weight: 700;
+}
+.update-banner button {
+  border: 0; border-radius: 999px; background: #fff; color: var(--brand);
+  font: inherit; font-weight: 800; font-size: .82rem; padding: .3rem .75rem; cursor: pointer;
+}
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }

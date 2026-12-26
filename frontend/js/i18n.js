@@ -103,6 +103,10 @@ const S = {
     bio_passkey_ready: "Hardware biometric passkey ready as fallback",
     visit_notes: "Clinical observations / notes (optional)",
     visit_notes_hint: "e.g. Pedal oedema noted, advised rest & repeat BP",
+    logout_others_btn: "Sign out other devices",
+    sessions_revoked_ok: "Other device sessions revoked",
+    sw_update_ready: "New app version ready",
+    refresh_now: "Refresh",
   },
   mr: {
     app_name: "आशा साथी", tagline: "प्रत्येक गरोदर महिलेसाठी तपासणीचा साथी",
@@ -207,6 +211,10 @@ const S = {
     bio_passkey_ready: "बायोमेट्रिक पासकी पर्याय तयार आहे",
     visit_notes: "तपासणी नोंदी / निरीक्षणे (ऐच्छिक)",
     visit_notes_hint: "उदा. पायांवर सूज, विश्रांतीचा सल्ला दिला",
+    logout_others_btn: "इतर फोनवरून लॉग आउट करा",
+    sessions_revoked_ok: "इतर डिव्हाइसवरील लॉग इन बंद केले",
+    sw_update_ready: "नवीन अ‍ॅप आवृत्ती तयार आहे",
+    refresh_now: "ताजे करा",
   },
   hi: {
     app_name: "आशा साथी", tagline: "हर गर्भवती महिला के लिए जाँच का साथी",
@@ -311,6 +319,10 @@ const S = {
     bio_passkey_ready: "बायोमेट्रिक पासकी बैकअप तैयार है",
     visit_notes: "क्लिनिकल नोट्स / टिप्पणी (वैकल्पिक)",
     visit_notes_hint: "जैसे पैरों में सूजन, आराम व दोबारा BP की सलाह",
+    logout_others_btn: "अन्य डिवाइस से लॉग आउट करें",
+    sessions_revoked_ok: "अन्य सभी डिवाइस से लॉग इन हटा दिया गया",
+    sw_update_ready: "नया ऐप वर्ज़न तैयार है",
+    refresh_now: "रीफ़्रेश करें",
   },
 };
 

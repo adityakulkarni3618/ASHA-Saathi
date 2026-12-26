@@ -28,10 +28,10 @@ def verify_password(password: str, stored: str) -> bool:
         return False
 
 
-def create_token(user_id: int, role: str, minutes: int) -> str:
+def create_token(user_id: int, role: str, minutes: int, token_version: int = 1) -> str:
     s = get_settings()
     now = datetime.now(timezone.utc)
-    payload = {"sub": str(user_id), "role": role, "iat": now, "exp": now + timedelta(minutes=minutes)}
+    payload = {"sub": str(user_id), "role": role, "ver": token_version, "iat": now, "exp": now + timedelta(minutes=minutes)}
     return jwt.encode(payload, s.secret_key, algorithm="HS256")
 
 

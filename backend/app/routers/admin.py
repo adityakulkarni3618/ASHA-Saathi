@@ -115,6 +115,7 @@ def retry_failed_sms(user: User = Depends(require("admin")), db: Session = Depen
     for m in rows:
         m.status = "queued"
         m.attempts = 0
+        m.next_retry_at = None
         m.last_error = None
     db.commit()
     sent = services.dispatch_outbox(db)
@@ -183,13 +184,28 @@ def patch_user(user_id: int, body: UserPatchIn, user: User = Depends(require("ad
     if body.active is not None:
         target.active = body.active
         changed["active"] = body.active
+        if body.active is False:
+            target.token_version = (target.token_version or 1) + 1
     if body.language is not None:
         target.language = body.language
         changed["language"] = body.language
     if body.password is not None:
         target.password_hash = hash_password(body.password)
+        target.token_version = (target.token_version or 1) + 1
         changed["password_reset"] = True
     audit.log(db, user, "user_updated", "user", str(target.id), changed)
+    db.commit()
+    return _admin_user_view(target)
+
+
+@router.post("/users/{user_id}/revoke")
+def revoke_user_sessions(user_id: int, user: User = Depends(require("admin")), db: Session = Depends(get_db)):
+    """Immediately revoke all active JWT tokens for a lost or compromised device."""
+    target = db.get(User, user_id)
+    if target is None:
+        raise HTTPException(404, "User not found")
+    target.token_version = (target.token_version or 1) + 1
+    audit.log(db, user, "sessions_revoked", "user", str(target.id), {"by_admin": user.id})
     db.commit()
     return _admin_user_view(target)
 

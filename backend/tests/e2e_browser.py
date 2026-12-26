@@ -229,6 +229,8 @@ def main():
 
             apage.click("a[href='#/admin']")
             apage.wait_for_selector("text=System Readiness & Adapters", timeout=10000)
+            apage.click("tr:has-text('asha2') button:has-text('Revoke')")
+            apage.wait_for_selector("text=Revoked active sessions for asha2", timeout=5000)
 
             # Generate PHC invite code and activate a fresh ASHA account from Login
             apage.click("button:has-text('Generate Invite Code')")

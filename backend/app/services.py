@@ -2,7 +2,7 @@
 caller's transaction, and writes its audit entry in that same transaction."""
 from datetime import datetime, timedelta
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.orm import Session
 
 from . import audit, ml_assist
@@ -41,9 +41,14 @@ def queue_sms(db: Session, phone: str | None, body: str, purpose: str, subject: 
 
 def dispatch_outbox(db: Session, limit: int = 50) -> int:
     sent = 0
+    now = utcnow()
     q = (
         select(SmsMessage)
-        .where(SmsMessage.status == "queued", SmsMessage.attempts < 5)
+        .where(
+            SmsMessage.status == "queued",
+            SmsMessage.attempts < 5,
+            or_(SmsMessage.next_retry_at.is_(None), SmsMessage.next_retry_at <= now),
+        )
         .order_by(SmsMessage.id)
         .limit(limit)
     )
@@ -55,16 +60,22 @@ def dispatch_outbox(db: Session, limit: int = 50) -> int:
         try:
             ok, ref, err = sms_gateway.send_with_receipt(decrypt(m.to_enc) or "", m.body)
             if ok:
-                m.status, m.sent_at, m.provider_ref, m.last_error = "sent", utcnow(), ref, None
+                m.status, m.sent_at, m.provider_ref, m.last_error, m.next_retry_at = "sent", now, ref, None, None
                 sent += 1
             else:
                 m.last_error = err
                 if m.attempts >= 5:
                     m.status = "failed"
+                    m.next_retry_at = None
+                else:
+                    m.next_retry_at = now + timedelta(minutes=2 ** (m.attempts - 1))
         except Exception as exc:
             m.last_error = str(exc)[:180]
             if m.attempts >= 5:
                 m.status = "failed"
+                m.next_retry_at = None
+            else:
+                m.next_retry_at = now + timedelta(minutes=2 ** (m.attempts - 1))
     db.commit()
     return sent
 

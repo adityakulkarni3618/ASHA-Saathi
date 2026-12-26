@@ -1,12 +1,14 @@
 import asyncio
+import hmac
 import json
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
-from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy import case, func, select
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from .. import audit, services
+from ..config import get_settings
 from ..db import SessionLocal, get_db, iso, utcnow
 from ..deps import require
 from ..models import PHC, AuditLog, ConsentRecord, Referral, SmsMessage, User, Visit, Woman
@@ -74,13 +76,24 @@ async def referrals_stream(
 
 
 @router.get("/referrals")
-def referrals(status: str = "pending", user: User = Depends(require("officer", "admin")), db: Session = Depends(get_db)):
+def referrals(
+    status: str = "pending",
+    limit: int = Query(default=200, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    user: User = Depends(require("officer", "admin")),
+    db: Session = Depends(get_db),
+):
     if status not in ("pending", "approved", "rejected", "all"):
         raise HTTPException(400, "Unknown status")
-    q = _scope(select(Referral), Referral, user)
+    q = _scope(select(Referral), Referral, user).options(
+        joinedload(Referral.visit),
+        joinedload(Referral.woman).joinedload(Woman.village),
+        joinedload(Referral.woman).joinedload(Woman.asha),
+        joinedload(Referral.woman).selectinload(Woman.visits),
+    )
     if status != "all":
         q = q.where(Referral.status == status)
-    rows = db.execute(q.order_by(Referral.due_at).limit(200)).scalars().all()
+    rows = db.execute(q.order_by(Referral.due_at).offset(offset).limit(limit)).scalars().unique().all()
     cases = [services.case_view(r) for r in rows]
     if status == "pending":  # critical first, then least time left
         cases.sort(key=lambda c: (not c["visit"]["risk"]["critical"], c["minutes_left"]))
@@ -111,10 +124,22 @@ def record_outcome(referral_id: int, body: OutcomeIn, user: User = Depends(requi
 
 
 @router.get("/watchlist")
-def watchlist(user: User = Depends(require("officer", "admin")), db: Session = Depends(get_db)):
+def watchlist(
+    limit: int = Query(default=200, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    user: User = Depends(require("officer", "admin")),
+    db: Session = Depends(get_db),
+):
     """Women at 'Watch' level (not in the review queue) whose next visit is due."""
-    q = _scope(select(Woman), Woman, user).where(Woman.last_level == "watch").order_by(Woman.next_visit_due, Woman.last_visit_at)
-    return [services.woman_view(w) for w in db.execute(q.limit(200)).scalars().all()]
+    q = (
+        _scope(select(Woman), Woman, user)
+        .options(joinedload(Woman.village), selectinload(Woman.visits).selectinload(Visit.referral))
+        .where(Woman.last_level == "watch")
+        .order_by(Woman.next_visit_due, Woman.last_visit_at)
+        .offset(offset)
+        .limit(limit)
+    )
+    return [services.woman_view(w) for w in db.execute(q).scalars().unique().all()]
 
 
 @router.get("/stats")
@@ -127,17 +152,30 @@ def stats(user: User = Depends(require("officer", "admin")), db: Session = Depen
     overdue_revisits = db.execute(
         _scope(select(func.count(Woman.id)), Woman, user).where(Woman.next_visit_due.is_not(None), Woman.next_visit_due < now)
     ).scalar_one()
-    pend = db.execute(_scope(select(func.count(Referral.id)), Referral, user).where(Referral.status == "pending")).scalar_one()
-    esc = db.execute(_scope(select(func.count(Referral.id)), Referral, user).where(Referral.escalated_at.is_not(None))).scalar_one()
-    decided = db.execute(_scope(select(Referral), Referral, user).where(Referral.decided_at.is_not(None))).scalars().all()
-    mins = [(r.decided_at - r.created_at).total_seconds() / 60 for r in decided]
-    on_time = sum(1 for r in decided if r.decided_at <= r.due_at)
-    sla_pct = round((on_time / len(decided)) * 100, 1) if decided else None
-    outcomes: dict[str, int] = {}
-    for r in decided:
-        if r.status == "approved":
-            k = r.outcome or "awaiting_arrival"
-            outcomes[k] = outcomes.get(k, 0) + 1
+    ref_agg = db.execute(
+        _scope(
+            select(
+                func.sum(case((Referral.status == "pending", 1), else_=0)),
+                func.sum(case((Referral.escalated_at.is_not(None), 1), else_=0)),
+                func.sum(case((Referral.decided_at.is_not(None), 1), else_=0)),
+                func.sum(case((Referral.decided_at <= Referral.due_at, 1), else_=0)),
+            ),
+            Referral,
+            user,
+        )
+    ).one()
+    pend, esc, decided_cnt, on_time_cnt = (int(x or 0) for x in ref_agg)
+    lat_rows = db.execute(
+        _scope(select(Referral.created_at, Referral.decided_at), Referral, user).where(Referral.decided_at.is_not(None))
+    ).all()
+    mins = [(d_at - c_at).total_seconds() / 60 for c_at, d_at in lat_rows]
+    sla_pct = round((on_time_cnt / decided_cnt) * 100, 1) if decided_cnt else None
+    out_rows = db.execute(
+        _scope(select(Referral.outcome, func.count(Referral.id)), Referral, user)
+        .where(Referral.decided_at.is_not(None), Referral.status == "approved")
+        .group_by(Referral.outcome)
+    ).all()
+    outcomes: dict[str, int] = {(k or "awaiting_arrival"): cnt for k, cnt in out_rows}
     week_ago = now - timedelta(days=7)
     vq = select(Visit.risk_level, func.count(Visit.id)).join(Woman, Woman.id == Visit.woman_id).where(Visit.visit_date >= week_ago)
     cq = select(Visit.entered_via, func.count(Visit.id)).join(Woman, Woman.id == Visit.woman_id).where(Visit.visit_date >= week_ago)
@@ -148,7 +186,7 @@ def stats(user: User = Depends(require("officer", "admin")), db: Session = Depen
     by_channel = dict(db.execute(cq.group_by(Visit.entered_via)).all())
     withdrawn = db.execute(select(func.count(ConsentRecord.id)).where(ConsentRecord.event == "withdrawn")).scalar_one()
     return {
-        "women": women, "overdue_revisits": overdue_revisits, "pending": pend, "escalated_total": esc, "decided": len(decided),
+        "women": women, "overdue_revisits": overdue_revisits, "pending": pend, "escalated_total": esc, "decided": decided_cnt,
         "median_minutes_to_decision": round(sorted(mins)[len(mins) // 2], 1) if mins else None,
         "sla_compliance_pct": sla_pct,
         "visits_7d_by_level": {k: by_level.get(k, 0) for k in ("low", "watch", "high")},
@@ -186,27 +224,41 @@ def stats_by_phc(user: User = Depends(require("officer", "admin")), db: Session 
             .group_by(Woman.phc_id)
         ).all()
     )
-    refs = db.execute(select(Referral)).scalars().all()
-    ref_map: dict[int, list[Referral]] = {}
-    for r in refs:
-        ref_map.setdefault(r.phc_id, []).append(r)
+    ref_agg_rows = db.execute(
+        _scope(
+            select(
+                Referral.phc_id,
+                func.sum(case((Referral.status == "pending", 1), else_=0)),
+                func.sum(case((Referral.escalated_at.is_not(None), 1), else_=0)),
+                func.sum(case((Referral.decided_at.is_not(None), 1), else_=0)),
+                func.sum(case((Referral.decided_at <= Referral.due_at, 1), else_=0)),
+                func.sum(case((Referral.outcome.in_(("arrived", "treated_phc", "referred_fru", "delivered")), 1), else_=0)),
+            ),
+            Referral,
+            user,
+        ).group_by(Referral.phc_id)
+    ).all()
+    ref_stats = {
+        pid: tuple(int(v or 0) for v in rest)
+        for pid, *rest in ref_agg_rows
+    }
+    lat_map: dict[int, list[float]] = {}
+    for pid, c_at, d_at in db.execute(
+        _scope(select(Referral.phc_id, Referral.created_at, Referral.decided_at), Referral, user).where(Referral.decided_at.is_not(None))
+    ).all():
+        lat_map.setdefault(pid, []).append((d_at - c_at).total_seconds() / 60)
 
     rows = []
     for p in phcs:
-        plist = ref_map.get(p.id, [])
-        pend = sum(1 for r in plist if r.status == "pending")
-        esc = sum(1 for r in plist if r.escalated_at is not None)
-        decided = [r for r in plist if r.decided_at is not None]
-        mins = [(r.decided_at - r.created_at).total_seconds() / 60 for r in decided]
-        on_time = sum(1 for r in decided if r.decided_at <= r.due_at)
-        arrived = sum(1 for r in plist if r.outcome in ("arrived", "treated_phc", "referred_fru", "delivered"))
+        pend, esc, decided_cnt, on_time_cnt, arrived = ref_stats.get(p.id, (0, 0, 0, 0, 0))
+        mins = lat_map.get(p.id, [])
         rows.append({
             "phc_id": p.id, "name": p.name, "block": p.block, "district": p.district,
             "women": women_by_phc.get(p.id, 0),
             "visits_7d": visits_7d.get(p.id, 0),
             "high_risk_7d": high_7d.get(p.id, 0),
-            "pending": pend, "escalated_total": esc, "decided": len(decided),
-            "sla_compliance_pct": round((on_time / len(decided)) * 100, 1) if decided else None,
+            "pending": pend, "escalated_total": esc, "decided": decided_cnt,
+            "sla_compliance_pct": round((on_time_cnt / decided_cnt) * 100, 1) if decided_cnt else None,
             "median_minutes_to_decision": round(sorted(mins)[len(mins) // 2], 1) if mins else None,
             "arrived_or_treated": arrived,
         })
@@ -216,7 +268,8 @@ def stats_by_phc(user: User = Depends(require("officer", "admin")), db: Session 
 
 @router.get("/audit")
 def audit_list(
-    limit: int = 100,
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     action: str | None = None,
     actor_role: str | None = None,
     user: User = Depends(require("officer", "admin")),
@@ -227,7 +280,7 @@ def audit_list(
         q = q.where(AuditLog.action == action.strip())
     if actor_role:
         q = q.where(AuditLog.actor_role == actor_role.strip())
-    rows = db.execute(q.order_by(AuditLog.id.desc()).limit(min(limit, 500))).scalars().all()
+    rows = db.execute(q.order_by(AuditLog.id.desc()).offset(offset).limit(limit)).scalars().all()
     return [{"id": e.id, "ts": iso(e.ts), "actor_role": e.actor_role, "actor_id": e.actor_id, "action": e.action,
              "entity": e.entity, "ref": e.entity_ref, "details": e.details, "hash": e.hash[:12]} for e in rows]
 
@@ -238,8 +291,13 @@ def audit_verify(user: User = Depends(require("officer", "admin")), db: Session 
 
 
 @router.get("/outbox")
-def outbox(user: User = Depends(require("admin")), db: Session = Depends(get_db)):
-    rows = db.execute(select(SmsMessage).order_by(SmsMessage.id.desc()).limit(100)).scalars().all()
+def outbox(
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    user: User = Depends(require("admin")),
+    db: Session = Depends(get_db),
+):
+    rows = db.execute(select(SmsMessage).order_by(SmsMessage.id.desc()).offset(offset).limit(limit)).scalars().all()
     return [{"id": m.id, "to": m.to_masked, "purpose": m.purpose, "body": m.body, "status": m.status,
              "attempts": m.attempts, "provider_ref": m.provider_ref, "last_error": m.last_error, "at": iso(m.created_at)} for m in rows]
 
@@ -248,5 +306,17 @@ def outbox(user: User = Depends(require("admin")), db: Session = Depends(get_db)
 def run_sla(user: User = Depends(require("admin")), db: Session = Depends(get_db)):
     n = services.escalate_overdue(db)
     db.commit()
-    services.dispatch_outbox(db)
-    return {"escalated": n}
+    sent = services.dispatch_outbox(db)
+    return {"escalated": n, "sms_sent": sent}
+
+
+@router.post("/sla/cron")
+def run_sla_cron(x_webhook_secret: str = Header(default=""), db: Session = Depends(get_db)):
+    """Secret-authenticated endpoint for external cron / uptime monitors to run SLA & SMS outbox ticks."""
+    expected = get_settings().sms_webhook_secret
+    if not expected or not hmac.compare_digest(x_webhook_secret, expected):
+        raise HTTPException(401, "Bad webhook secret")
+    n = services.escalate_overdue(db)
+    db.commit()
+    sent = services.dispatch_outbox(db)
+    return {"escalated": n, "sms_sent": sent}

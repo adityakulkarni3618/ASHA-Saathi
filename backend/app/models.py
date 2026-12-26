@@ -35,6 +35,7 @@ class User(Base):
     phone_hash: Mapped[str | None] = mapped_column(String(40), nullable=True, index=True)
     language: Mapped[str] = mapped_column(String(4), default="mr")
     active: Mapped[bool] = mapped_column(Boolean, default=True)
+    token_version: Mapped[int] = mapped_column(Integer, default=1)
 
 
 class Woman(Base):
@@ -163,6 +164,7 @@ class SmsMessage(Base):
     subject_hash: Mapped[str | None] = mapped_column(String(40), nullable=True, index=True)
     status: Mapped[str] = mapped_column(String(10), default="queued")  # queued | sent | failed
     attempts: Mapped[int] = mapped_column(Integer, default=0)
+    next_retry_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, index=True)
     provider_ref: Mapped[str | None] = mapped_column(String(80), nullable=True)
     last_error: Mapped[str | None] = mapped_column(String(200), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

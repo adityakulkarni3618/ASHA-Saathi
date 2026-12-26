@@ -18,6 +18,8 @@ def current_user(creds: HTTPAuthorizationCredentials | None = Depends(_bearer), 
     user = db.get(User, int(payload["sub"]))
     if user is None or not user.active:
         raise HTTPException(401, "Account not available")
+    if int(payload.get("ver", 1)) != int(getattr(user, "token_version", 1) or 1):
+        raise HTTPException(401, "Session revoked. Please sign in again.")
     return user
 
 

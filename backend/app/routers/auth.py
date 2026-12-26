@@ -37,7 +37,7 @@ def login(body: LoginIn, request: Request, db: Session = Depends(get_db)):
     minutes = s.token_minutes_asha if user.role == "asha" else s.token_minutes_officer
     audit.log(db, user, "login", "user", str(user.id), {})
     db.commit()
-    return {"token": create_token(user.id, user.role, minutes), "user": user_view(user, db)}
+    return {"token": create_token(user.id, user.role, minutes, user.token_version or 1), "user": user_view(user, db)}
 
 
 @router.get("/me")
@@ -50,9 +50,23 @@ def change_password(body: PasswordChangeIn, user: User = Depends(current_user), 
     if not verify_password(body.current_password, user.password_hash):
         raise HTTPException(400, "Current password is incorrect")
     user.password_hash = hash_password(body.new_password)
+    user.token_version = (user.token_version or 1) + 1
+    s = get_settings()
+    minutes = s.token_minutes_asha if user.role == "asha" else s.token_minutes_officer
     audit.log(db, user, "password_changed", "user", str(user.id), {})
     db.commit()
-    return {"ok": True}
+    return {"ok": True, "token": create_token(user.id, user.role, minutes, user.token_version)}
+
+
+@router.post("/logout-all")
+def logout_other_sessions(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Revoke all previously issued tokens for this user and return a fresh session token."""
+    user.token_version = (user.token_version or 1) + 1
+    s = get_settings()
+    minutes = s.token_minutes_asha if user.role == "asha" else s.token_minutes_officer
+    audit.log(db, user, "sessions_revoked", "user", str(user.id), {})
+    db.commit()
+    return {"ok": True, "token": create_token(user.id, user.role, minutes, user.token_version)}
 
 
 @router.patch("/profile")
@@ -102,5 +116,5 @@ def activate_with_invite(body: InviteActivateIn, request: Request, db: Session =
     minutes = s.token_minutes_asha if u.role == "asha" else s.token_minutes_officer
     audit.log(db, u, "invite_activated", "invite", str(inv.id), {"role": u.role, "phc_id": u.phc_id, "phone_masked": mask_phone(phone)})
     db.commit()
-    return {"token": create_token(u.id, u.role, minutes), "user": user_view(u, db)}
+    return {"token": create_token(u.id, u.role, minutes, u.token_version or 1), "user": user_view(u, db)}
 
