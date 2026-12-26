@@ -70,6 +70,11 @@ def main():
                     break
                 page.click("button.lang-cycle")
             page.wait_for_selector("text=New visit")
+            assert page.evaluate("document.getElementById('conn').offsetWidth < 200"), "Online pill must stay compact"
+            page.click("button.mini-stat-btn:has-text('Attention')")
+            page.wait_for_selector(".seg-btn.on:has-text('Attention')")
+            page.click("nav.bottom a[href='#/']")
+            page.wait_for_selector("text=New visit")
             page.click("button.btn-theme")
             assert page.evaluate("document.documentElement.dataset.theme") == "dark"
 

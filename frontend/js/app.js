@@ -13,7 +13,7 @@ const root = document.getElementById("app");
 const ctx = { user: null, lastResult: null, installPrompt: null, go: (p) => { location.hash = "#" + p; }, render: () => route() };
 
 const OFFICER_TABS = [["/queue", "Review queue"], ["/referred", "Referred"], ["/reviewed", "Reviewed"], ["/watch", "Watchlist"], ["/audit", "Audit"], ["/stats", "Stats"]];
-const ASHA_TABS = [["/", "nav_home"], ["/women", "nav_women"], ["/sync", "nav_sync"]];
+const ASHA_TABS = [["/", "nav_home", "home"], ["/women", "nav_women", "users"], ["/sync", "nav_sync", "sync"]];
 
 function getTheme() {
   const saved = typeof localStorage !== "undefined" && localStorage.getItem("theme");
@@ -33,8 +33,10 @@ applyTheme(getTheme());
 // ------------------------------------------------------------------------------------- shell
 function chip() {
   const pending = state.pending + state.failed;
-  const c = h("span", { class: "conn " + (state.online ? "on" : "off"), id: "conn" }, state.online ? t("online") : t("offline"), pending ? " · " + t("pending_n", { n: pending }) : "");
-  return c;
+  return h("span", { class: "conn " + (state.online ? "on" : "off"), id: "conn" },
+    h("span", { class: "conn-dot", "aria-hidden": "true" }),
+    state.online ? t("online") : t("offline"),
+    pending ? " · " + t("pending_n", { n: pending }) : "");
 }
 function openPasswordDialog() {
   const cur = h("input", { class: "input", type: "password", autocomplete: "current-password" });
@@ -200,21 +202,20 @@ function header() {
         setLang(next);
         route();
       },
-    }, "🌐 " + curLangLabel + " ↻") : null,
+    }, uiIcon("globe"), curLangLabel + " ↻") : null,
     h("button", {
       type: "button",
       class: "lang btn-theme",
       "aria-pressed": dark ? "true" : "false",
       "aria-label": dark ? t("theme_light") : t("theme_dark"),
       onclick: () => { applyTheme(dark ? "light" : "dark"); route(); },
-    }, dark ? "☀️ " + t("theme_light") : "🌙 " + t("theme_dark")),
+    }, uiIcon(dark ? "sun" : "moon"), dark ? t("theme_light") : t("theme_dark")),
     ctx.installPrompt ? h("button", { type: "button", class: "btn btn-quiet signout", onclick: async () => {
       const p = ctx.installPrompt; ctx.installPrompt = null;
       await p.prompt(); await p.userChoice.catch(() => {}); route();
     } }, t("install_app")) : null,
-    user ? h("button", { type: "button", class: "btn btn-quiet signout btn-profile", "aria-label": t("profile_title"), onclick: openProfileDialog }, "👤 " + shortName) : null,
-    user?.role === "asha" && !isVaultLocked() ? h("button", { type: "button", class: "btn btn-quiet signout", onclick: openPinDialog }, (hasPinEnabled() ? "🔒 " : "") + t("pin_btn")) : null,
-    user ? h("button", { type: "button", class: "btn btn-quiet signout", onclick: () => signOut(false) }, t("sign_out")) : null,
+    user ? h("button", { type: "button", class: "btn btn-quiet signout btn-profile", "aria-label": t("profile_title"), onclick: openProfileDialog }, uiIcon("user"), shortName) : null,
+    user?.role === "asha" && !isVaultLocked() ? h("button", { type: "button", class: "btn btn-quiet signout", onclick: openPinDialog }, uiIcon("lock"), t("pin_btn")) : null,
     user?.role === "asha" ? chip() : null);
 }
 function openPinDialog() {
@@ -270,8 +271,13 @@ function unlockView() {
 }
 function nav() {
   if (!ctx.user || (ctx.user.role === "asha" && isVaultLocked())) return null;
-  const path = location.hash.slice(1) || "/";
-  if (ctx.user.role === "asha") return h("nav", { class: "bottom no-print" }, ASHA_TABS.map(([p, k]) => h("a", { href: "#" + p, class: path === p ? "on" : "" }, t(k) + (p === "/sync" && state.pending + state.failed ? ` (${state.pending + state.failed})` : ""))));
+  const path = (location.hash.slice(1) || "/").split("?")[0];
+  if (ctx.user.role === "asha") {
+    return h("nav", { class: "bottom no-print" }, ASHA_TABS.map(([p, k, ico]) =>
+      h("a", { href: "#" + p, class: path === p ? "on" : "" },
+        uiIcon(ico),
+        h("span", { class: "nav-label" }, t(k) + (p === "/sync" && state.pending + state.failed ? ` (${state.pending + state.failed})` : "")))));
+  }
   const tabs = ctx.user.role === "admin" ? [...OFFICER_TABS, ["/outbox", "SMS outbox"], ["/simulator", "Phone Sim"], ["/admin", "Admin"]] : OFFICER_TABS;
   return initTabGlide(h("nav", { class: "tabs no-print" }, tabs.map(([p, label]) => h("a", { href: "#" + p, class: path === p ? "on" : "" }, label))));
 }
@@ -508,8 +514,10 @@ async function route() {
   const seq = ++routeSeq;
   O.stopTimers();
   const hash = location.hash.slice(1) || "/";
-  const [, seg, arg] = hash.split("/");
+  const [rawPath, qs] = hash.split("?");
+  const [, seg, arg] = rawPath.split("/");
   const path = "/" + (seg || "");
+  const params = new URLSearchParams(qs || "");
   try {
     if (path === "/status") return paint(statusPage(ctx));
     if (!ctx.user) { if (path !== "/login") return ctx.go("/login"); return paint(loginView()); }
@@ -517,7 +525,7 @@ async function route() {
     if (asha && isVaultLocked()) return paint(unlockView());
     let view;
     if (asha) {
-      view = ({ "/": () => A.home(ctx), "/women": () => A.womenList(ctx), "/woman": () => A.womanDetail(ctx, arg), "/register": () => A.register(ctx),
+      view = ({ "/": () => A.home(ctx), "/women": () => A.womenList(ctx, params.get("filter")), "/woman": () => A.womanDetail(ctx, arg), "/register": () => A.register(ctx),
         "/visit": () => A.visitForm(ctx, arg), "/result": () => A.result(ctx), "/sync": () => A.syncPage(ctx) })[path];
     } else {
       view = ({ "/": () => O.queue(ctx, "pending"), "/queue": () => O.queue(ctx, "pending"), "/referred": () => O.queue(ctx, "approved"), "/reviewed": () => O.queue(ctx, "rejected"),
@@ -545,7 +553,7 @@ events.addEventListener("unauthorized", async () => {
 bus.addEventListener("change", () => {
   const c = document.getElementById("conn");
   if (c && ctx.user?.role === "asha") c.replaceWith(chip());
-  const sync = document.querySelector("nav.bottom a[href='#/sync']");
+  const sync = document.querySelector("nav.bottom a[href='#/sync'] .nav-label");
   if (sync) sync.textContent = t("nav_sync") + (state.pending + state.failed ? ` (${state.pending + state.failed})` : "");
 });
 // fresh data arrived: redraw list-style screens only, never a form someone may be typing into
