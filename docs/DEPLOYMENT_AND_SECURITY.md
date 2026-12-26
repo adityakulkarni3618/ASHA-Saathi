@@ -1,7 +1,13 @@
 # Deployment, Security & Operations Runbook
 
-## 1. Production Stack (HTTPS + PostgreSQL + Redis + Worker)
-Service Workers (offline PWA) and microphone capture require **HTTPS** on mobile browsers.
+## 1. Production Stack (Render Blueprint or Docker Compose)
+Service Workers (offline PWA), camera Face ID/QR scanning, and microphone capture require **HTTPS** on mobile browsers.
+
+### Option A: One-Click Managed Render Blueprint ([render.yaml](../render.yaml))
+1. In Render Dashboard, choose **New → Blueprint** and point to the repository (`render.yaml` provisions managed PostgreSQL `asha-saathi-db` + Docker web service `asha-saathi` with `ENVIRONMENT=production`, `SEED_ON_START=false`, `AUTO_MIGRATE=true`, generated `SECRET_KEY` / `SMS_WEBHOOK_SECRET`, and `/readyz` healthchecks).
+2. Avoid running production on ephemeral container SQLite (flagged automatically in `python -m app.preflight` and Admin → System Readiness).
+
+### Option B: Linux VM with Docker Compose (HTTPS + PostgreSQL + Redis + Worker)
 Use [docker-compose.prod.yml](../docker-compose.prod.yml) and [deploy/Caddyfile](../deploy/Caddyfile):
 1. Host in an India region (e.g., Mumbai/Hyderabad) with encrypted block storage.
 2. Create `.env` from [.env.example](../.env.example) with:

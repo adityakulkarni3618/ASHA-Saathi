@@ -47,7 +47,7 @@ def _run_migrations():
         ini = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "alembic.ini"))
         if os.path.exists(ini):
             cfg = Config(ini)
-            cfg.set_main_option("sqlalchemy.url", settings.database_url)
+            cfg.set_main_option("sqlalchemy.url", settings.sqlalchemy_database_url)
             command.upgrade(cfg, "head")
             return
     except Exception:
@@ -94,7 +94,7 @@ async def security_headers(request: Request, call_next):
     resp.headers["X-Content-Type-Options"] = "nosniff"
     resp.headers["X-Frame-Options"] = "DENY"
     resp.headers["Referrer-Policy"] = "no-referrer"
-    resp.headers["Permissions-Policy"] = "microphone=(self), camera=(), geolocation=()"
+    resp.headers["Permissions-Policy"] = "microphone=(self), camera=(self), geolocation=()"
     resp.headers["Content-Security-Policy"] = (
         "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; "
         "connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'"
