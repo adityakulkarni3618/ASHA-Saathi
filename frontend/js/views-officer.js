@@ -320,7 +320,13 @@ export async function queue(ctx, status = "pending") {
           playAlertChime(isNewCritical);
           toast(isNewCritical ? "CRITICAL referral arrived!" : "New case waiting in review queue", isNewCritical ? "err" : "ok");
           if (isNewCritical && notifyEnabled()) {
-            try { new Notification("ASHA Saathi: CRITICAL Referral", { body: "Immediate PHC review required in queue.", tag: "asha-critical" }); } catch {}
+            const title = "ASHA Saathi: CRITICAL Referral";
+            const opts = { body: "Immediate PHC review required in queue.", tag: "asha-critical", icon: "/icons/icon-192.png" };
+            if (navigator.serviceWorker?.ready) {
+              navigator.serviceWorker.ready.then((reg) => reg.showNotification(title, opts)).catch(() => { try { new Notification(title, opts); } catch {} });
+            } else {
+              try { new Notification(title, opts); } catch {}
+            }
           }
         } else if (isNewEsc) {
           playAlertChime(false);
@@ -495,7 +501,8 @@ export async function adminView(ctx) {
       h("div", { class: "stat" }, h("strong", null, `${sys.version} · ${sys.environment}`), h("span", null, `DB: ${sys.db_dialect} · SLA ${sys.sla_minutes}m`)),
       h("div", { class: "stat" }, h("strong", { class: sys.audit_chain.ok ? "ok" : "error" }, sys.audit_chain.ok ? "Verified" : "BROKEN"), h("span", null, `Audit chain (${sys.audit_chain.checked} entries)`)),
       h("div", { class: "stat" }, h("strong", null, `${sys.adapters.sms} / ${sys.adapters.phc} / ${sys.adapters.abdm}`), h("span", null, "Adapters (SMS / PHC / ABDM)")),
-      h("div", { class: "stat" }, h("strong", null, `${sys.outbox.sent} sent · ${sys.outbox.queued} queued`), h("span", null, `Worker: ${sys.background_worker ? "on" : "off"} · Redis: ${sys.redis_configured ? "on" : "memory"} · ML: ${sys.risk_model_present ? "on" : "off"}`))),
+      h("div", { class: "stat" }, h("strong", null, `${sys.outbox.sent} sent · ${sys.outbox.queued} queued`), h("span", null, `Worker: ${sys.background_worker ? "on" : "off"} · Redis: ${sys.redis_configured ? (sys.redis_ok ? "connected" : "fallback") : "memory"} · ML: ${sys.risk_model_present ? "on" : "off"}`)),
+      h("div", { class: "stat" }, h("strong", null, String(sys.webauthn_credentials ?? 0)), h("span", null, "Enrolled Biometric Passkeys"))),
     h("h2", null, "Users (ASHAs, Officers, Admins)"),
     h("div", { class: "card", style: "flex-direction:column;align-items:stretch" },
       h("div", { class: "row" }, uName, uFull, uPass, uRole, uPhc, uPhone, uLang),

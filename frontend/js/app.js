@@ -7,7 +7,7 @@ import { h, clear, confirmDialog, toast, initTabGlide, skeletonPage, withProgres
 import * as A from "./views-asha.js";
 import * as O from "./views-officer.js";
 import { statusPage } from "./views-public.js";
-import { hasPlatformBiometric, enrollPasskey, verifyPasskey } from "./webauthn.js";
+import { hasPlatformBiometric, enrollPasskey, verifyPasskey, listPasskeys, deletePasskey } from "./webauthn.js";
 
 const root = document.getElementById("app");
 const ctx = { user: null, lastResult: null, installPrompt: null, go: (p) => { location.hash = "#" + p; }, render: () => route() };
@@ -29,6 +29,19 @@ function applyTheme(mode) {
   return m;
 }
 applyTheme(getTheme());
+
+function getLowData() {
+  const saved = typeof localStorage !== "undefined" && localStorage.getItem("lowdata");
+  if (saved === "1" || saved === "0") return saved === "1";
+  const c = typeof navigator !== "undefined" && navigator.connection;
+  return Boolean(c?.saveData || /2g/i.test(c?.effectiveType || ""));
+}
+function applyLowData(on) {
+  document.documentElement.dataset.lowdata = on ? "1" : "0";
+  try { localStorage.setItem("lowdata", on ? "1" : "0"); } catch {}
+  return on;
+}
+applyLowData(getLowData());
 
 // ------------------------------------------------------------------------------------- shell
 function chip() {
@@ -131,10 +144,14 @@ async function openProfileDialog() {
     }
   };
 
-  const platBioAvail = await hasPlatformBiometric();
+  const [platBioAvail, passkeys] = await Promise.all([
+    hasPlatformBiometric(),
+    navigator.onLine ? listPasskeys() : Promise.resolve([]),
+  ]);
   const isPaired = bioPaired?.user?.id === u.id;
   const hasFaceVecs = isPaired && Array.isArray(bioPaired?.faceVecs) && bioPaired.faceVecs.length > 0;
-  const hasPasskey = isPaired && Boolean(bioPaired?.passkeyId);
+  const hasPasskey = (isPaired && Boolean(bioPaired?.passkeyId)) || passkeys.length > 0;
+  const lowDataOn = getLowData();
   const bioRow = h("div", { style: "display:flex;flex-direction:column;gap:.5rem;width:100%" },
     h("div", { class: "row", style: "justify-content:space-between;align-items:center" },
       h("span", { class: hasFaceVecs || hasPasskey ? "small ok" : "small muted" },
@@ -144,10 +161,23 @@ async function openProfileDialog() {
         toast(t("bio_unlinked_msg"), "ok");
         dlg.close(); dlg.remove(); openProfileDialog();
       } }, t("bio_unlink")) : null),
+    passkeys.length ? h("div", { class: "stack", style: "gap:.35rem" }, passkeys.map((pk) =>
+      h("div", { class: "row", style: "justify-content:space-between;align-items:center;margin:0" },
+        h("span", { class: "small muted" }, `🔑 ${pk.device_label}`),
+        h("button", { type: "button", class: "btn btn-quiet", onclick: async () => {
+          try {
+            await deletePasskey(pk.id);
+            const bp = await kvGet("bio_pairing").catch(() => null);
+            if (bp?.passkeyId === pk.credential_id) await kvSet("bio_pairing", { ...bp, passkeyId: null });
+            toast(t("bio_removed_ok"), "ok");
+            dlg.close(); dlg.remove(); openProfileDialog();
+          } catch {}
+        } }, t("bio_remove_btn"))))) : null,
     h("button", { type: "button", class: "btn btn-secondary", onclick: enrollFaceFromProfile }, "📷 " + t("bio_enroll_btn")),
     platBioAvail ? h("button", { type: "button", class: "btn btn-secondary", onclick: enrollPasskeyFromProfile }, "🔐 " + t("bio_passkey_btn")) : null);
 
   const dlg = h("dialog", { class: "dialog" },
+    h("h2", null, t("profile_title")),
     h("div", { class: "profile-head" },
       h("div", { class: "profile-avatar" }, initial),
       h("div", null,
@@ -159,6 +189,12 @@ async function openProfileDialog() {
       h("div", { class: "profile-item" }, h("span", null, t("block_district")), h("strong", null, [u.phc?.block, u.phc?.district].filter(Boolean).join(", ") || "–")),
       h("div", { class: "profile-item" }, h("span", null, t("phone_label")), h("strong", { class: "mono" }, u.phone_masked || "–")),
       h("div", { class: "profile-item" }, h("span", null, t("lang_label")), langSelect)),
+    h("label", { class: "choice", style: "margin-bottom:.65rem" },
+      h("input", { type: "checkbox", checked: lowDataOn, onchange: (e) => {
+        const next = applyLowData(e.target.checked);
+        toast(next ? t("low_data_on") : t("low_data_off"), "ok");
+      } }),
+      h("span", null, `${t("low_data_label")} (${lowDataOn ? t("low_data_on") : t("low_data_off")})`)),
     h("div", { class: "card", style: "padding:.65rem .8rem;margin:0 0 .85rem;box-shadow:none" }, bioRow),
     h("div", { class: "profile-actions" },
       h("button", { type: "button", class: "btn btn-secondary", onclick: () => { dlg.close(); dlg.remove(); openPasswordDialog(); } }, "🔑 " + t("change_pw")),
@@ -390,11 +426,17 @@ function loginView() {
       },
     });
     if (!res?.ok && (res?.reason === "cam_unavailable" || res?.reason === "cam_denied") && paired.passkeyId) {
-      const pk = await verifyPasskey(paired.passkeyId);
+      const pk = await verifyPasskey(paired.passkeyId, paired.user?.username);
       if (pk.ok) {
+        if (pk.token && pk.user) {
+          const fresh = { token: pk.token, user: pk.user };
+          activeUser = pk.user;
+          await saveSession(fresh);
+          await kvSet("bio_pairing", { ...paired, ...fresh });
+        }
         res = await playBiometricSequence({
           verifyFn: async () => {
-            if (navigator.onLine) activeUser = await api("/api/auth/me");
+            if (!pk.token && navigator.onLine) activeUser = await api("/api/auth/me");
           },
           onDone: async () => {
             ctx.user = activeUser;
@@ -583,6 +625,10 @@ setInterval(() => {
     const hadController = !!navigator.serviceWorker.controller;
     navigator.serviceWorker.addEventListener("controllerchange", () => {
       if (hadController) showUpdateBanner();
+    });
+    navigator.serviceWorker.addEventListener("message", (ev) => {
+      if (ev.data?.type === "ASHA_SYNC_NOW") syncNow();
+      if (ev.data?.type === "ASHA_OPEN_QUEUE" && ctx.user && ctx.user.role !== "asha") ctx.go("/queue");
     });
     navigator.serviceWorker.register("/sw.js").then((reg) => {
       if (reg.waiting && hadController) showUpdateBanner();

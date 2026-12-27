@@ -8,11 +8,12 @@ import json
 import os
 import sys
 
-from sqlalchemy import inspect, text
+from sqlalchemy import func, inspect, select, text
 
-from . import audit
+from . import audit, ratelimit
 from .config import DEFAULT_SECRET, DEFAULT_SMS_SECRET, get_settings
 from .db import SessionLocal, engine
+from .models import WebAuthnCredential
 
 
 def check_preflight() -> dict:
@@ -34,12 +35,23 @@ def check_preflight() -> dict:
             chain = audit.verify_chain(db)
             checks["audit_chain_ok"] = chain["ok"]
             checks["audit_entries"] = chain["checked"]
+            if "webauthn_credentials" in tables:
+                checks["webauthn_credentials"] = db.execute(select(func.count(WebAuthnCredential.id))).scalar_one()
+            if "alembic_version" in tables:
+                checks["alembic_revision"] = db.execute(text("SELECT version_num FROM alembic_version")).scalar_one_or_none()
             if not chain["ok"]:
                 ok = False
     except Exception as exc:
         checks["db_connected"] = False
         checks["db_error"] = str(exc)
         ok = False
+
+    if s.redis_url.strip():
+        r = ratelimit._get_redis()
+        checks["redis_configured"] = True
+        checks["redis_ok"] = r is not None
+    else:
+        checks["redis_configured"] = False
 
     if s.is_production:
         strong_key = s.secret_key != DEFAULT_SECRET and len(s.secret_key) >= 32

@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import delete, or_, select
 from sqlalchemy.orm import Session
 
-from . import audit, ml_assist
+from . import audit, events, ml_assist
 from .config import get_settings
 from .db import iso, utcnow
 from .integrations import ambulance, phc, sms_gateway
@@ -254,12 +254,14 @@ def withdraw_consent(db: Session, actor: User | None, woman: Woman, via: str) ->
     (which contains no personal data) remain."""
     h = subject_hash(woman.code)
     n_visits = len(woman.visits)
+    phc_id = woman.phc_id
     db.execute(delete(SmsMessage).where(SmsMessage.subject_hash == h))
     db.add(ConsentRecord(subject_hash=h, event="withdrawn", method=via, language=woman.consent_language,
                          recorded_by_id=actor.id if actor else None))
     audit.log(db, actor, "consent_withdrawn", "woman", h, {"via": via, "visits_erased": n_visits})
     db.delete(woman)  # ORM cascade removes visits and their referrals
     db.flush()
+    events.queue_notify(db, phc_id)
     return {"erased": True, "visits_erased": n_visits}
 
 
@@ -407,6 +409,7 @@ def record_visit(db: Session, actor: User, op: dict) -> tuple[Visit, bool]:
         ref = Referral(visit_id=v.id, woman_id=woman.id, phc_id=woman.phc_id, due_at=now + timedelta(minutes=get_settings().sla_minutes))
         db.add(ref)
         db.flush()
+        events.queue_notify(db, woman.phc_id)
         audit.log(db, None, "referral_opened", "referral", h, {"referral_id": ref.id, "reason": "critical" if a.critical else ("high" if a.level == "high" else "uncertain")})
         queue_sms(db, decrypt(woman.phone_enc), render("under_review", woman.consent_language, code=woman.code), "under_review", h)
         if a.critical:
@@ -456,6 +459,7 @@ def decide_referral(db: Session, officer: User, referral_id: int, decision: str,
         queue_sms(db, decrypt(asha.phone_enc), render("asha_reviewed", asha.language, code=w.code, note=note[:60]), "asha_reviewed", h)
     audit.log(db, officer, "referral_" + ref.status, "referral", h,
               {"referral_id": ref.id, "minutes_to_decide": int((ref.decided_at - ref.created_at).total_seconds() // 60), "note_len": len(note)})
+    events.queue_notify(db, ref.phc_id)
     return ref
 
 
@@ -501,4 +505,5 @@ def escalate_overdue(db: Session) -> int:
             queue_sms(db, decrypt(phc_row.coordinator_phone_enc),
                       render("coordinator_escalated", "en", code=w.code, phc=phc_row.name, minutes=minutes), "coordinator_escalated", h)
         audit.log(db, None, "referral_escalated", "referral", h, {"referral_id": ref.id, "sla_minutes": minutes})
+        events.queue_notify(db, ref.phc_id)
     return len(rows)

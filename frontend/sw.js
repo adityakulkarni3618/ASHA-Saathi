@@ -1,7 +1,7 @@
 // App-shell cache so the app opens with no network. API calls are never cached here:
 // health data stays out of the browser cache (the app keeps its own offline copy in IndexedDB,
 // which is wiped on sign-out).
-const CACHE = "asha-saathi-v25";
+const CACHE = "asha-saathi-v26";
 const SHELL = ["/", "/index.html", "/manifest.webmanifest", "/css/app.css", "/icons/icon-192.png", "/icons/icon-512.png",
   "/audio/low.wav", "/audio/watch.wav", "/audio/high.wav", "/audio/uncertain.wav",
   "/i18n/en.json", "/i18n/mr.json", "/i18n/hi.json",
@@ -30,4 +30,69 @@ self.addEventListener("fetch", (e) => {
       return hit || Response.error();
     }
   }));
+});
+
+function idbReq(req) {
+  return new Promise((resolve, reject) => {
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function backgroundDrainQueue() {
+  const clients = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+  clients.forEach((c) => c.postMessage({ type: "ASHA_SYNC_NOW" }));
+  if (clients.length > 0) return;
+
+  const db = await idbReq(indexedDB.open("asha-saathi", 1)).catch(() => null);
+  if (!db) return;
+  try {
+    const kvTx = db.transaction("kv", "readonly");
+    const sess = await idbReq(kvTx.objectStore("kv").get("session"));
+    const pinHash = await idbReq(kvTx.objectStore("kv").get("vault_pin_hash"));
+    if (!sess?.token || pinHash) return; // never sync locked/encrypted vault without user PIN
+
+    const qTx = db.transaction("queue", "readonly");
+    const items = (await idbReq(qTx.objectStore("queue").getAll())) || [];
+    const pending = items.filter((i) => i && !i.ct && i.status === "pending" && i.op).sort((a, b) => a.seq - b.seq).slice(0, 200);
+    if (!pending.length) return;
+
+    const res = await fetch("/api/sync", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + sess.token },
+      body: JSON.stringify({ ops: pending.map((i) => i.op) }),
+    });
+    if (!res.ok) return;
+    const data = await res.json();
+    const ackIds = new Set((data.results || []).filter((r) => r.status === "ok" || r.status === "duplicate").map((r) => r.client_uuid));
+    if (ackIds.size) {
+      const wTx = db.transaction("queue", "readwrite");
+      const st = wTx.objectStore("queue");
+      ackIds.forEach((id) => st.delete(id));
+      await new Promise((r) => { wTx.oncomplete = r; wTx.onerror = r; });
+    }
+  } finally {
+    db.close();
+  }
+}
+
+self.addEventListener("sync", (e) => {
+  if (e.tag === "asha-sync-queue") {
+    e.waitUntil(backgroundDrainQueue());
+  }
+});
+
+self.addEventListener("notificationclick", (e) => {
+  e.notification.close();
+  e.waitUntil((async () => {
+    const clients = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    for (const c of clients) {
+      if ("focus" in c) {
+        await c.focus();
+        c.postMessage({ type: "ASHA_OPEN_QUEUE" });
+        return;
+      }
+    }
+    if (self.clients.openWindow) await self.clients.openWindow("/#/queue");
+  })());
 });

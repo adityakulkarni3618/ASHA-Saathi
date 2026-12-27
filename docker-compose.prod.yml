@@ -54,6 +54,7 @@ services:
     environment:
       ENVIRONMENT: production
       DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-asha}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-asha}
+      REDIS_URL: redis://redis:6379/0
       SECRET_KEY: ${SECRET_KEY}
       SMS_PROVIDER: ${SMS_PROVIDER:-mock}
       MSG91_AUTH_KEY: ${MSG91_AUTH_KEY:-}

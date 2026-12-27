@@ -97,6 +97,10 @@ def test_nlu_spoken_marathi_hindi_variants():
     assert (r1["bp_sys"], r1["bp_dia"], r1["hb"], r1["weeks"]) == (150, 100, 8.5, 34)
     r2 = nlu.parse("बीपी 140 और 90 हीमोग्लोबिन 9 point 2", "hi")["fields"]
     assert (r2["bp_sys"], r2["bp_dia"], r2["hb"]) == (140, 90, 9.2)
+    r3 = nlu.parse("रक्तदाब एकशे पन्नास बाय शंभर हिमोग्लोबिन साडे आठ पायांवर सूज", "mr")["fields"]
+    assert (r3["bp_sys"], r3["bp_dia"], r3["hb"], r3["symptoms"]) == (150, 100, 8.5, ["swelling"])
+    r4 = nlu.parse("बीपी एक सौ साठ और सौ खून बह रहा है", "hi")["fields"]
+    assert (r4["bp_sys"], r4["bp_dia"], r4["symptoms"]) == (160, 100, ["vaginal_bleeding"])
 
 
 def test_nlu_js_parity():
@@ -113,6 +117,8 @@ def test_nlu_js_parity():
         ("रक्तदाब १५० बाय १०० हिमोग्लोबिन ८.५ ३४ आठवडे डोकेदुखी ताप नाही", "mr"),
         ("वरचा १५० खालचा १०० हिमोग्लोबिन ८ पॉईंट ५", "mr"),
         ("बच्चा हिल नहीं रहा बीपी 120 80", "hi"),
+        ("रक्तदाब एकशे पन्नास बाय शंभर हिमोग्लोबिन साडे आठ पायांवर सूज", "mr"),
+        ("बीपी एक सौ साठ और सौ खून बह रहा है", "hi"),
     ]
     script = (
         f"import {{ parseOffline }} from '{nlu_js}';"

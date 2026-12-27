@@ -666,6 +666,150 @@ def test_static_ui_i18n_json_parity(client):
         assert r.status_code == 200 and r.json()["app_name"]
 
 
+def test_webauthn_challenge_signature_login_and_replay_protection(client, asha, admin):
+    import hashlib
+    import json
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from app import webauthn_util
+
+    priv = ec.generate_private_key(ec.SECP256R1())
+    spki = priv.public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+    cred_id = webauthn_util.b64u_encode(b"asha1-passkey-cred-01")
+
+    reg_opts = client.post("/api/auth/webauthn/register/options", headers=asha)
+    assert reg_opts.status_code == 200
+    ro = reg_opts.json()
+    rp_id = ro["rp"]["id"]
+    reg_client_data = webauthn_util.b64u_encode(
+        json.dumps({"type": "webauthn.create", "challenge": ro["challenge"], "origin": f"https://{rp_id}"}).encode()
+    )
+    reg_res = client.post(
+        "/api/auth/webauthn/register/verify",
+        json={
+            "challenge_token": ro["challenge_token"],
+            "credential_id": cred_id,
+            "client_data_json": reg_client_data,
+            "public_key_spki_b64": webauthn_util.b64u_encode(spki),
+            "alg": -7,
+            "device_label": "Pixel ASHA Phone",
+        },
+        headers=asha,
+    )
+    assert reg_res.status_code == 201 and reg_res.json()["device_label"] == "Pixel ASHA Phone"
+
+    creds = client.get("/api/auth/webauthn/credentials", headers=asha).json()
+    assert len(creds) == 1 and creds[0]["credential_id"] == cred_id
+    assert client.get("/api/admin/system", headers=admin).json()["webauthn_credentials"] >= 1
+
+    # Login ceremony with real ECDSA P-256 signature + signCount=1
+    log_opts = client.post("/api/auth/webauthn/login/options", json={"username": "asha1"})
+    assert log_opts.status_code == 200
+    lo = log_opts.json()
+    client_bytes = json.dumps({"type": "webauthn.get", "challenge": lo["challenge"], "origin": f"https://{lo['rpId']}"}).encode()
+    auth_data = hashlib.sha256(lo["rpId"].encode()).digest() + bytes([0x05]) + (1).to_bytes(4, "big")
+    sig = priv.sign(auth_data + hashlib.sha256(client_bytes).digest(), ec.ECDSA(hashes.SHA256()))
+
+    verify_payload = {
+        "challenge_token": lo["challenge_token"],
+        "credential_id": cred_id,
+        "client_data_json": webauthn_util.b64u_encode(client_bytes),
+        "authenticator_data": webauthn_util.b64u_encode(auth_data),
+        "signature": webauthn_util.b64u_encode(sig),
+    }
+    ok_res = client.post("/api/auth/webauthn/login/verify", json=verify_payload)
+    assert ok_res.status_code == 200 and ok_res.json()["token"]
+    assert client.get("/api/auth/me", headers={"Authorization": f"Bearer {ok_res.json()['token']}"}).status_code == 200
+
+    # Replaying the exact same challenge token must be rejected
+    assert client.post("/api/auth/webauthn/login/verify", json=verify_payload).status_code == 401
+
+    # New challenge with non-advancing sign_count (=1) or tampered signature must fail
+    lo2 = client.post("/api/auth/webauthn/login/options", json={"credential_id": cred_id}).json()
+    client_bytes2 = json.dumps({"type": "webauthn.get", "challenge": lo2["challenge"], "origin": f"https://{lo2['rpId']}"}).encode()
+    auth_stale = hashlib.sha256(lo2["rpId"].encode()).digest() + bytes([0x05]) + (1).to_bytes(4, "big")
+    sig_stale = priv.sign(auth_stale + hashlib.sha256(client_bytes2).digest(), ec.ECDSA(hashes.SHA256()))
+    assert client.post(
+        "/api/auth/webauthn/login/verify",
+        json={
+            "challenge_token": lo2["challenge_token"],
+            "credential_id": cred_id,
+            "client_data_json": webauthn_util.b64u_encode(client_bytes2),
+            "authenticator_data": webauthn_util.b64u_encode(auth_stale),
+            "signature": webauthn_util.b64u_encode(sig_stale),
+        },
+    ).status_code == 401
+
+    assert client.delete(f"/api/auth/webauthn/credentials/{creds[0]['id']}", headers=asha).status_code == 200
+    assert client.get("/api/auth/webauthn/credentials", headers=asha).json() == []
+
+
+def test_encrypted_backup_create_verify_and_tamper_detection():
+    from pathlib import Path
+    from sqlalchemy.orm import sessionmaker
+    from app import backup
+    from app.db import Base
+    from app.seed import seed
+
+    with tempfile.TemporaryDirectory() as tmp:
+        src_db = os.path.join(tmp, "source.db")
+        url = f"sqlite:///{src_db}"
+        eng = create_engine(url, connect_args={"check_same_thread": False})
+        Base.metadata.create_all(eng)
+        Sess = sessionmaker(bind=eng)
+        with Sess() as s:
+            seed(s)
+        eng.dispose()
+
+        out_dir = Path(tmp) / "backups"
+        created = backup.create_backup(out_dir, encrypt_archive=True, db_url=url)
+        assert created["encrypted"] is True
+        res = backup.verify_backup(created["manifest_path"])
+        assert res["ok"] is True and res["sha256_ok"] is True and res["audit_chain_ok"] is True and res["women_count"] >= 1
+
+        # Tampering with encrypted archive fails SHA-256 verification
+        arch = Path(created["archive_path"])
+        raw = bytearray(arch.read_bytes())
+        raw[0] ^= 0xFF
+        arch.write_bytes(bytes(raw))
+        bad = backup.verify_backup(created["manifest_path"])
+        assert bad["ok"] is False and bad["sha256_ok"] is False
+
+
+def test_preflight_and_alembic_0009_migration():
+    from alembic import command
+    from alembic.config import Config
+    from app.preflight import check_preflight
+
+    with tempfile.TemporaryDirectory() as tmp:
+        mig_db = os.path.join(tmp, "mig0009.db")
+        cfg = Config(os.path.join(os.path.dirname(os.path.dirname(__file__)), "alembic.ini"))
+        cfg.set_main_option("sqlalchemy.url", f"sqlite:///{mig_db}")
+        command.upgrade(cfg, "head")
+        eng = create_engine(f"sqlite:///{mig_db}")
+        assert "webauthn_credentials" in inspect(eng).get_table_names()
+        eng.dispose()
+
+    pf = check_preflight()
+    assert pf["ok"] is True and pf["audit_chain_ok"] is True and pf["webauthn_credentials"] >= 0
+
+
+def test_queue_event_notification_fires_after_commit(db):
+    import asyncio
+    from app import events
+
+    async def _run():
+        with events.QueueSubscription(1) as sub:
+            events.queue_notify(db, 1)
+            assert sub.event.is_set() is False
+            db.commit()
+            woke = await sub.wait(timeout_s=1.0)
+            assert woke is True
+
+    asyncio.run(_run())
+
+
+
 
 
 
