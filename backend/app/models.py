@@ -202,3 +202,19 @@ class InviteCode(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
+
+class WebAuthnCredential(Base):
+    """Registered platform biometric passkey credential (FIDO2/WebAuthn public key only)."""
+
+    __tablename__ = "webauthn_credentials"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    credential_id: Mapped[str] = mapped_column(String(255), unique=True, index=True)
+    public_key_spki_b64: Mapped[str] = mapped_column(Text)
+    alg: Mapped[int] = mapped_column(Integer, default=-7)  # -7 ES256, -257 RS256
+    sign_count: Mapped[int] = mapped_column(Integer, default=0)
+    device_label: Mapped[str] = mapped_column(String(80), default="This device")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+

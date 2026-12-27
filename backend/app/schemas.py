@@ -188,3 +188,26 @@ class InviteActivateIn(BaseModel):
     phone: str | None = Field(default=None, max_length=20)
     language: Literal["mr", "hi", "en"] = "mr"
 
+
+class WebAuthnRegisterVerifyIn(BaseModel):
+    challenge_token: str = Field(min_length=16, max_length=1000)
+    credential_id: str = Field(min_length=12, max_length=255)
+    client_data_json: str = Field(min_length=16, max_length=4000)
+    public_key_spki_b64: str = Field(min_length=24, max_length=2000)
+    alg: Literal[-7, -257] = -7
+    device_label: str = Field(default="This device", max_length=80)
+
+
+class WebAuthnLoginOptionsIn(BaseModel):
+    username: str | None = Field(default=None, max_length=60)
+    credential_id: str | None = Field(default=None, max_length=255)
+
+
+class WebAuthnLoginVerifyIn(BaseModel):
+    challenge_token: str = Field(min_length=16, max_length=1000)
+    credential_id: str = Field(min_length=12, max_length=255)
+    client_data_json: str = Field(min_length=16, max_length=4000)
+    authenticator_data: str = Field(min_length=32, max_length=2000)
+    signature: str = Field(min_length=16, max_length=2000)
+
+
