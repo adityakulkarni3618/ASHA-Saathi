@@ -11,11 +11,11 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from .. import __version__, audit, services
+from .. import __version__, audit, ratelimit, services
 from ..config import get_settings
 from ..db import get_db, iso, utcnow
 from ..deps import require
-from ..models import PHC, AuditLog, InviteCode, Referral, SmsMessage, User, Village
+from ..models import PHC, AuditLog, InviteCode, Referral, SmsMessage, User, Village, WebAuthnCredential
 from ..schemas import InviteCreateIn, IvrInboundIn, PhcCreateIn, PhcPatchIn, SmsInboundIn, UserCreateIn, UserPatchIn, VillageCreateIn
 from ..security import encrypt, hash_password, mask_phone, new_code, normalize_code, normalize_phone, subject_hash
 from . import ivr as ivr_router
@@ -55,6 +55,8 @@ def system_readiness(user: User = Depends(require("admin")), db: Session = Depen
         "sla_minutes": s.sla_minutes,
         "background_worker": bool(s.run_background_worker),
         "redis_configured": bool(s.redis_url),
+        "redis_ok": ratelimit._get_redis() is not None if s.redis_url.strip() else False,
+        "webauthn_credentials": db.execute(select(func.count(WebAuthnCredential.id))).scalar_one(),
         "risk_model_present": os.path.exists(s.risk_model_path),
         "adapters": {
             "sms": s.sms_provider,
