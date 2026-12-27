@@ -62,10 +62,14 @@ def main():
             page.wait_for_selector("text=Demo ASHA One")
             assert page.locator(".bio-card").count() == 0
 
-            # Verify Worker Profile modal opens with role badge & assigned PHC
+            # Verify Worker Profile modal opens with role badge, assigned PHC, and Low-Data toggle
             page.click("button.btn-profile")
             page.wait_for_selector("dialog .profile-role-badge")
             page.wait_for_selector("dialog >> text=@asha1")
+            page.locator("dialog input[type='checkbox']").first.check()
+            assert page.evaluate("document.documentElement.dataset.lowdata") == "1"
+            page.locator("dialog input[type='checkbox']").first.uncheck()
+            assert page.evaluate("document.documentElement.dataset.lowdata") == "0"
             page.click("dialog button:has-text('बंद करा'), dialog button:has-text('Close'), dialog button:has-text('बंद करें')")
 
             # Single-button language toggle (cycles mr -> hi -> en) & theme toggle (light -> dark)
@@ -97,8 +101,11 @@ def main():
             page.click("button:has-text('Save and give her code')")
             page.wait_for_selector("text=Registered")
 
-            # Record high-risk ANC visit using offline dictation box
+            # Record high-risk ANC visit using quick-phrase chip + offline dictation box
             page.click("button:has-text('New visit')")
+            page.click(".voice .chip-toggle:has-text('BP 150/100')")
+            page.wait_for_selector("text=BP 150/100")
+            page.click("button:has-text('No, speak again')")
             page.locator("input[placeholder*='BP 150/100']").fill("BP 155/102 Hb 8.2 34 weeks headache")
             page.click("button:has-text('Read values')")
             page.wait_for_selector("text=BP 155/102")

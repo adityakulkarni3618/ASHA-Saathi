@@ -25,11 +25,18 @@ Use [docker-compose.prod.yml](../docker-compose.prod.yml) and [deploy/Caddyfile]
    ```
 5. Create the initial admin/PHC/ASHA accounts via `/api/admin/phcs`, `/api/admin/villages`, and `/api/admin/users` (or change default seeded passwords immediately via `POST /api/auth/password`).
 
-## 2. Database Backups & Restore Drill
-Run daily encrypted backups and test restore on a staging DB:
+## 2. Automated Encrypted Backups & Restore Drill
+Use the built-in backup utility (`HKDF` + `Fernet` using `SECRET_KEY`, with SHA-256 manifest + audit-chain restore test):
+```bash
+cd backend
+python -m app.backup create --out ./backups
+python -m app.backup verify ./backups/asha-backup-<TIMESTAMP>.manifest.json
+```
+For raw PostgreSQL dumps in Docker Compose:
 ```bash
 docker compose -f docker-compose.prod.yml exec -T db pg_dump -U asha asha | gzip > backup_$(date +%F).sql.gz
 ```
+See also [GOVERNANCE_CHECKLIST.md](GOVERNANCE_CHECKLIST.md) for clinical, linguistic, and DPDP Act 2023 sign-off gates.
 
 ## 3. Rotating `SECRET_KEY` Safely
 `SECRET_KEY` protects JWT signing, Fernet phone encryption, and HMAC pseudonyms in `consent_records` and `audit_log`.
