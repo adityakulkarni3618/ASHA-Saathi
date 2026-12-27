@@ -341,8 +341,20 @@ function voiceCard(onApply) {
   }
   function stopAudio() { if (mediaRec && mediaRec.state !== "inactive") mediaRec.stop(); }
 
+  const QUICK_PHRASES = {
+    mr: [["BP 150/100", "रक्तदाब १५० बाय १००"], ["Hb 8.5", "हिमोग्लोबिन ८.५"], ["डोकेदुखी", "डोकेदुखी"], ["रक्तस्राव", "रक्तस्राव"], ["पायांवर सूज", "पायांवर सूज"], ["बाळ हलत नाही", "बाळ हलत नाही"]],
+    hi: [["BP 150/100", "बीपी 150/100"], ["Hb 8.5", "हीमोग्लोबिन 8.5"], ["सिरदर्द", "सिरदर्द"], ["रक्तस्राव", "रक्तस्राव"], ["पैरों में सूजन", "पैरों में सूजन"], ["बच्चा हिल नहीं रहा", "बच्चा हिल नहीं रहा"]],
+    en: [["BP 150/100", "BP 150/100"], ["Hb 8.5", "Hb 8.5"], ["Headache", "headache"], ["Bleeding", "bleeding"], ["Swelling", "swelling"], ["Less movement", "baby not moving"]],
+  };
+  const quickRow = h("div", { class: "chips" }, (QUICK_PHRASES[getLang()] || QUICK_PHRASES.mr).map(([lbl, phrase]) =>
+    h("button", { type: "button", class: "chip-toggle", onclick: () => {
+      const cur = dictateBox.value.trim();
+      dictateBox.value = cur ? (cur.includes(phrase) ? cur : `${cur} ${phrase}`) : phrase;
+      parseTranscript(dictateBox.value);
+    } }, "+ " + lbl)));
+
   const parseBtn = h("button", { class: "btn btn-quiet", type: "button", onclick: () => parseTranscript(dictateBox.value) }, t("voice_parse_btn"));
-  box.append(h("strong", null, t("voice_title")), h("div", { class: "row" }, btn, recBtn), dictateBox, parseBtn, msg, heard);
+  box.append(h("strong", null, t("voice_title")), h("div", { class: "row" }, btn, recBtn), quickRow, dictateBox, parseBtn, msg, heard);
   return box;
 }
 

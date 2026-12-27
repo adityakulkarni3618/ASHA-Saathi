@@ -288,5 +288,10 @@
   "logout_others_btn": "इतर फोनवरून लॉग आउट करा",
   "sessions_revoked_ok": "इतर डिव्हाइसवरील लॉग इन बंद केले",
   "sw_update_ready": "नवीन अ‍ॅप आवृत्ती तयार आहे",
-  "refresh_now": "ताजे करा"
+  "refresh_now": "ताजे करा",
+  "low_data_label": "कमी डेटा / 2G मोड",
+  "low_data_on": "डेटा बचत सुरू (अ‍ॅनिमेशन बंद)",
+  "low_data_off": "सामान्य मोड",
+  "bio_remove_btn": "पासकी काढा",
+  "bio_removed_ok": "डिव्हाइस पासकी काढली"
 }

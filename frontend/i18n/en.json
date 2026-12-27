@@ -288,5 +288,10 @@
   "logout_others_btn": "Sign out other devices",
   "sessions_revoked_ok": "Other device sessions revoked",
   "sw_update_ready": "New app version ready",
-  "refresh_now": "Refresh"
+  "refresh_now": "Refresh",
+  "low_data_label": "Low-data / 2G mode",
+  "low_data_on": "Save data & animations off",
+  "low_data_off": "Standard animations",
+  "bio_remove_btn": "Remove passkey",
+  "bio_removed_ok": "Device passkey removed"
 }

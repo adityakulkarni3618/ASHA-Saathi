@@ -551,3 +551,6 @@ html[data-theme="dark"] .login-card {
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
 }
+[data-lowdata="1"] *, [data-lowdata="1"] *::before, [data-lowdata="1"] *::after {
+  transition: none !important; animation: none !important;
+}

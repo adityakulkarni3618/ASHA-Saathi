@@ -12,13 +12,13 @@ _DEVANAGARI = str.maketrans("०१२३४५६७८९", "0123456789")
 # symptom code -> keywords (lowercase). Keywords flagged in _SELF_NEGATIVE already contain a
 # negative word, so the negation check is skipped for them.
 LEXICON: dict[str, list[str]] = {
-    "severe_headache": ["डोकेदुखी", "डोके दुखत", "डोकं दुखत", "सिरदर्द", "सिर दर्द", "headache", "head ache"],
-    "blurred_vision": ["धूसर", "अंधुक", "धुंधला", "धुंधली", "blurred", "blurry", "blur"],
-    "vaginal_bleeding": ["रक्तस्राव", "रक्तस्त्राव", "रक्त जात", "ब्लीडिंग", "खून", "bleeding", "spotting"],
+    "severe_headache": ["डोकेदुखी", "डोके दुखत", "डोकं दुखत", "डोकं खूप दुखत", "चक्कर येते", "चक्कर आ", "सिर भारी", "सिरदर्द", "सिर दर्द", "headache", "head ache"],
+    "blurred_vision": ["धूसर", "अंधुक", "डोळ्यांसमोर अंधारी", "आंखों के आगे अंधेरा", "धुंधला", "धुंधली", "blurred", "blurry", "blur"],
+    "vaginal_bleeding": ["रक्तस्राव", "रक्तस्त्राव", "रक्त जात", "अंगावरून जात", "ब्लीडिंग", "खून बह", "खून", "bleeding", "spotting"],
     "convulsions": ["झटके", "आकडी", "फिट", "दौरे", "दौरा", "convulsion", "fits", "seizure"],
     "unconscious": ["बेशुद्ध", "बेहोश", "unconscious", "fainted"],
-    "swelling": ["सूज", "सूजन", "swelling", "swollen"],
-    "fever": ["ताप", "बुखार", "fever"],
+    "swelling": ["पायांवर सूज", "हातापायांना सूज", "पैरों में सूजन", "चेहरे पर सूजन", "सूज", "सूजन", "swelling", "swollen"],
+    "fever": ["अंगात ताप", "अंग गरम", "बदन गर्म", "ताप", "बुखार", "fever"],
     "severe_abdominal_pain": ["पोटदुखी", "पोटात दुखत", "पोट दुखत", "पेट दर्द", "पेट में दर्द", "abdominal pain", "stomach pain", "belly pain"],
     "reduced_fetal_movement": ["बाळ हलत नाही", "हालचाल कमी", "हालचाल जाणवत नाही", "बच्चा हिल नहीं", "हरकत कम", "baby not moving", "less movement", "reduced movement"],
     "breathlessness": ["धाप", "श्वास घेण्यास", "सांस फूल", "सांस लेने", "breathless", "short of breath"],
@@ -67,8 +67,23 @@ SYMPTOM_LABELS = {
 }
 
 
+_SPOKEN_NUMS: list[tuple[str, str]] = sorted([
+    ("एकशे नव्वद", "190"), ("एकशे साठ", "160"), ("एकशे पन्नास", "150"), ("एकशे चाळीस", "140"),
+    ("एकशे तीस", "130"), ("एकशे वीस", "120"),
+    ("एक सौ साठ", "160"), ("एक सौ पचास", "150"), ("एक सौ चालीस", "140"), ("एक सौ तीस", "130"), ("एक सौ बीस", "120"),
+    ("साडे अकरा", "11.5"), ("साढ़े ग्यारह", "11.5"), ("साडे दहा", "10.5"), ("साढ़े दस", "10.5"),
+    ("साडे नऊ", "9.5"), ("साढ़े नौ", "9.5"), ("साडे आठ", "8.5"), ("साढ़े आठ", "8.5"),
+    ("साडे सात", "7.5"), ("साढ़े सात", "7.5"), ("साडे सहा", "6.5"), ("साढ़े छह", "6.5"),
+    ("दीडशे", "150"), ("शंभर", "100"), ("नव्वद", "90"), ("ऐंशी", "80"), ("सत्तर", "70"), ("साठ", "60"), ("पन्नास", "50"),
+    ("सौ", "100"), ("नब्बे", "90"), ("अस्सी", "80"),
+], key=lambda kv: -len(kv[0]))
+_SPOKEN_RE = re.compile(r"(^|[\s,/])(" + "|".join(re.escape(k) for k, _ in _SPOKEN_NUMS) + r")(?=$|[\s,./])")
+_SPOKEN_MAP = dict(_SPOKEN_NUMS)
+
+
 def _norm(text: str) -> str:
     t = text.translate(_DEVANAGARI).lower()
+    t = _SPOKEN_RE.sub(lambda m: m.group(1) + _SPOKEN_MAP[m.group(2)], t)
     # Spoken decimal words in Marathi/Hindi/English: "8 point 5" / "८ पॉईंट ५" / "8 दशमलव 5" -> "8.5"
     t = re.sub(r"(\d)\s*(?:point|पॉईंट|पॉइंट|दशमलव|दशांश)\s*(\d)", r"\1.\2", t)
     t = t.replace("/", " / ").replace(",", " , ")
