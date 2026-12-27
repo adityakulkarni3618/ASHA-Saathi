@@ -35,9 +35,17 @@ export async function refreshCounts() {
   emit();
 }
 
+function registerBackgroundSync() {
+  if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return;
+  navigator.serviceWorker.ready
+    .then((reg) => reg?.sync?.register?.("asha-sync-queue"))
+    .catch(() => {});
+}
+
 async function enqueue(op, local = null) {
   await queuePut({ id: op.client_uuid, seq: ++seq, op, local, status: "pending", error: null, tries: 0, created: Date.now() });
   await refreshCounts();
+  registerBackgroundSync();
   syncSoon();
 }
 
@@ -156,7 +164,11 @@ async function renameCode(oldCode, newCode_) {
   for (const item of await queueAll()) if (item.op.woman_code === oldCode) { item.op.woman_code = newCode_; await queuePut(item); }
 }
 
-function schedule() { clearTimeout(timer); timer = setTimeout(syncNow, 30000); } // keep trying while anything is waiting
+function schedule() {
+  clearTimeout(timer);
+  const lowData = typeof document !== "undefined" && document.documentElement?.dataset?.lowdata === "1";
+  timer = setTimeout(syncNow, lowData ? 60000 : 30000);
+} // keep trying while anything is waiting
 
 export async function retryFailed() {
   for (const i of await queueAll()) if (i.status === "failed") { i.status = "pending"; i.error = null; await queuePut(i); }
@@ -233,10 +245,16 @@ async function doRefresh() {
   await refreshCounts();
 }
 
+let syncStarted = false;
 export function startSync() {
+  if (syncStarted) return;
+  syncStarted = true;
   window.addEventListener("online", () => { state.online = true; emit(); syncSoon(500); });
   window.addEventListener("offline", () => { state.online = false; emit(); });
-  setInterval(() => { if (state.pending && navigator.onLine) syncNow(); }, 30000);
+  setInterval(() => {
+    const lowData = typeof document !== "undefined" && document.documentElement?.dataset?.lowdata === "1";
+    if (state.pending && navigator.onLine && (!lowData || Date.now() % 60000 < 30000)) syncNow();
+  }, 30000);
   refreshCounts();
   syncSoon(200);
 }

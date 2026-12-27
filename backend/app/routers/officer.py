@@ -7,7 +7,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session, joinedload, selectinload
 
-from .. import audit, services
+from .. import audit, events, services
 from ..config import get_settings
 from ..db import SessionLocal, get_db, iso, utcnow
 from ..deps import require
@@ -49,24 +49,21 @@ async def referrals_stream(
 
     async def gen():
         last = None
-        idle_ticks = 0
-        while True:
-            if await request.is_disconnected():
-                break
-            with SessionLocal() as s:
-                snap = _queue_snapshot(s, user)
-            if snap != last:
-                last = snap
-                idle_ticks = 0
-                yield f"event: queue\ndata: {json.dumps(snap)}\n\n"
-            else:
-                idle_ticks += 1
-                if idle_ticks >= 5:
-                    idle_ticks = 0
+        sub_phc = None if user.role == "admin" else user.phc_id
+        with events.QueueSubscription(sub_phc) as sub:
+            while True:
+                if await request.is_disconnected():
+                    break
+                with SessionLocal() as s:
+                    snap = _queue_snapshot(s, user)
+                if snap != last:
+                    last = snap
+                    yield f"event: queue\ndata: {json.dumps(snap)}\n\n"
+                else:
                     yield ": ping\n\n"
-            if once:
-                break
-            await asyncio.sleep(3)
+                if once:
+                    break
+                await sub.wait(timeout_s=15.0)
 
     return StreamingResponse(
         gen(),
