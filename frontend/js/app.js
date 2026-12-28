@@ -252,6 +252,7 @@ function header() {
     } }, t("install_app")) : null,
     user ? h("button", { type: "button", class: "btn btn-quiet signout btn-profile", "aria-label": t("profile_title"), onclick: openProfileDialog }, uiIcon("user"), shortName) : null,
     user?.role === "asha" && !isVaultLocked() ? h("button", { type: "button", class: "btn btn-quiet signout", onclick: openPinDialog }, uiIcon("lock"), t("pin_btn")) : null,
+    user ? h("button", { type: "button", class: "btn btn-quiet signout btn-signout", "aria-label": t("sign_out"), onclick: () => signOut(false) }, uiIcon("logout"), t("sign_out")) : null,
     user?.role === "asha" ? chip() : null);
 }
 function openPinDialog() {
