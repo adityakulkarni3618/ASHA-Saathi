@@ -2,6 +2,7 @@
 import { api, getSession } from "./api.js";
 import { h, clear, riskTile, reasonList, toast, confirmDialog, fmtDateTime, fmtAgo, fmtDate, initTabGlide, withProgress, vitalsSparkline } from "./ui.js";
 import { symptomName } from "./i18n.js";
+import { subscribeWebPush, unsubscribeWebPush } from "./push.js";
 
 const timers = [];
 const cleanups = [];
@@ -280,8 +281,14 @@ export async function queue(ctx, status = "pending") {
         ? (localStorage.setItem("officer_notify", "on"), true)
         : Notification.permission === "granted" ? (localStorage.setItem("officer_notify", "off"), false) : false;
       notifyBtn.textContent = notifyEnabled() ? "🚨 Alerts: On" : "🔕 Alerts: Off";
-      if (Notification.permission === "denied") toast("Browser notifications blocked in site settings", "err");
-      else if (on) toast("Critical desktop notifications enabled", "ok");
+      if (Notification.permission === "denied") {
+        toast("Browser notifications blocked in site settings", "err");
+      } else if (on) {
+        const pushRes = await subscribeWebPush();
+        toast(pushRes.ok ? "Background push & desktop alerts enabled" : "Critical desktop notifications enabled", "ok");
+      } else {
+        await unsubscribeWebPush();
+      }
     },
   }, notifyEnabled() ? "🚨 Alerts: On" : "🔕 Alerts: Off") : null;
 
