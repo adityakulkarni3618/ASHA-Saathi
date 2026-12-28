@@ -36,6 +36,11 @@ class Settings(BaseSettings):
     # Rate limiting (optional Redis for multi-worker deployments; falls back to in-memory)
     redis_url: str = ""
 
+    # Web Push (VAPID): optional explicit keys; derived deterministically from SECRET_KEY when blank
+    vapid_public_key: str = ""
+    vapid_private_key: str = ""
+    vapid_subject: str = "mailto:alerts@asha-saathi.local"
+
     # SMS Gateway (mock | msg91 | twilio | webhook)
     sms_provider: str = "mock"
     sms_webhook_secret: str = DEFAULT_SMS_SECRET

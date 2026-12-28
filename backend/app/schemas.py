@@ -211,3 +211,18 @@ class WebAuthnLoginVerifyIn(BaseModel):
     signature: str = Field(min_length=16, max_length=2000)
 
 
+class PushKeysIn(BaseModel):
+    p256dh: str = Field(min_length=20, max_length=255)
+    auth: str = Field(min_length=8, max_length=128)
+
+
+class PushSubscribeIn(BaseModel):
+    endpoint: str = Field(min_length=12, max_length=2000)
+    keys: PushKeysIn
+
+
+class PushUnsubscribeIn(BaseModel):
+    endpoint: str = Field(min_length=12, max_length=2000)
+
+
+
