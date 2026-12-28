@@ -1,4 +1,7 @@
 """Everything an ASHA uses: her women, the offline-safe sync endpoint, voice parsing, ABDM lookup."""
+import asyncio
+import os
+import tempfile
 from datetime import datetime, timedelta
 from functools import lru_cache
 
@@ -11,19 +14,29 @@ from ..db import get_db, iso, utcnow
 from ..deps import require
 from ..integrations import abdm
 from ..models import Referral, User, Village, Visit, Woman
-from ..risk import ALL_SYMPTOMS
+from ..risk import ALL_SYMPTOMS, CRITICAL_SYMPTOMS, DANGER_SYMPTOMS, ENGINE_VERSION, MILD_SYMPTOMS
 from ..schemas import AmbulanceTapIn, SyncIn, VoiceParseIn
 from ..security import subject_hash
 from ..services import OpError
 
 router = APIRouter(prefix="/api", tags=["field"])
 
+_AUDIO_EXTS = {
+    "audio/webm": ".webm",
+    "audio/ogg": ".ogg",
+    "audio/wav": ".wav",
+    "audio/x-wav": ".wav",
+    "audio/mp4": ".m4a",
+    "audio/mpeg": ".mp3",
+}
+
 
 @lru_cache(maxsize=1)
 def _whisper_model():
     from faster_whisper import WhisperModel  # type: ignore
 
-    return WhisperModel("small", device="cpu", compute_type="int8")
+    model_name = os.getenv("WHISPER_MODEL", "small").strip() or "small"
+    return WhisperModel(model_name, device="cpu", compute_type="int8")
 
 
 @router.get("/bootstrap")
@@ -156,6 +169,39 @@ def voice_parse(body: VoiceParseIn, user: User = Depends(require("asha"))):
     return nlu.parse(body.transcript, body.lang)
 
 
+def _audio_suffix(audio: UploadFile) -> str:
+    ctype = (audio.content_type or "").split(";")[0].strip().lower()
+    if ctype in _AUDIO_EXTS:
+        return _AUDIO_EXTS[ctype]
+    ext = os.path.splitext(audio.filename or "")[1].lower()
+    return ext if ext in (".webm", ".ogg", ".wav", ".m4a", ".mp3") else ".webm"
+
+
+def _run_whisper(model, path: str, lang: str) -> str:
+    segments, _ = model.transcribe(path, language=lang if lang in ("mr", "hi", "en") else None)
+    return " ".join(s.text for s in segments).strip()
+
+
+@router.get("/risk/rules")
+def risk_rules_summary(user: User = Depends(require("asha", "officer", "admin"))):
+    """Transparent summary of clinical screening rule tiers & thresholds."""
+    return {
+        "engine_version": ENGINE_VERSION,
+        "critical_symptoms": sorted(CRITICAL_SYMPTOMS),
+        "danger_symptoms": sorted(DANGER_SYMPTOMS),
+        "mild_symptoms": MILD_SYMPTOMS,
+        "thresholds": {
+            "bp_critical": "sys >= 160 or dia >= 110 or sys < 80",
+            "bp_high": "sys >= 140 or dia >= 90",
+            "bp_watch": "sys >= 130 or dia >= 85 or 80 <= sys <= 89",
+            "hb_high": "< 7.0",
+            "hb_moderate": "7.0 - 9.9",
+            "hb_mild": "10.0 - 10.9",
+            "levels": {"high": "any high trigger or score >= 50", "watch": "score >= 20"},
+        },
+    }
+
+
 @router.post("/voice/transcribe")
 async def voice_transcribe(lang: str = "mr", audio: UploadFile = File(...), user: User = Depends(require("asha"))):
     """Server-side speech-to-text with open-source Whisper (faster-whisper), for phones whose
@@ -164,18 +210,19 @@ async def voice_transcribe(lang: str = "mr", audio: UploadFile = File(...), user
         model = _whisper_model()
     except ImportError:
         raise HTTPException(501, "Server transcription is not installed. Install faster-whisper to enable it.")
-    import os
-    import tempfile
 
     data = await audio.read()
+    if not data:
+        raise HTTPException(400, "Empty audio upload")
     if len(data) > 5 * 1024 * 1024:
         raise HTTPException(413, "Recording too long")
-    fd, tmp_path = tempfile.mkstemp(suffix=".webm")
+    fd, tmp_path = tempfile.mkstemp(suffix=_audio_suffix(audio))
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(data)
-        segments, _ = model.transcribe(tmp_path, language=lang if lang in ("mr", "hi", "en") else None)
-        text = " ".join(s.text for s in segments).strip()
+        text = await asyncio.to_thread(_run_whisper, model, tmp_path, lang)
+    except Exception as exc:
+        raise HTTPException(422, f"Could not decode audio recording ({type(exc).__name__})")
     finally:
         if os.path.exists(tmp_path):
             os.remove(tmp_path)

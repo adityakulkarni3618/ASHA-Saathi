@@ -15,6 +15,7 @@ from .. import __version__, audit, ratelimit, services
 from ..config import get_settings
 from ..db import get_db, iso, utcnow
 from ..deps import require
+from ..integrations import health as adapter_health
 from ..models import PHC, AuditLog, InviteCode, Referral, SmsMessage, User, Village, WebAuthnCredential
 from ..schemas import InviteCreateIn, IvrInboundIn, PhcCreateIn, PhcPatchIn, SmsInboundIn, UserCreateIn, UserPatchIn, VillageCreateIn
 from ..security import encrypt, hash_password, mask_phone, new_code, normalize_code, normalize_phone, subject_hash
@@ -65,6 +66,18 @@ def system_readiness(user: User = Depends(require("admin")), db: Session = Depen
         },
         "outbox": {k: outbox.get(k, 0) for k in ("queued", "sent", "failed")},
     }
+
+
+@router.get("/adapters")
+def adapters_status(user: User = Depends(require("admin"))):
+    """Secret-free adapter configuration and missing credential checklist."""
+    return adapter_health.diagnose_adapters()
+
+
+@router.post("/adapters/probe")
+def adapters_probe(live: bool = Query(default=True), user: User = Depends(require("admin"))):
+    """Non-destructive adapter connectivity check for MSG91/Twilio/Webhook/PHC FHIR/ABDM/Whisper."""
+    return adapter_health.probe_adapters(live=live)
 
 
 @router.get("/phcs")
