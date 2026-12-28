@@ -60,6 +60,7 @@ def main():
             page.fill("input[autocomplete='current-password']", "demo1234")
             page.click("button:has-text('लॉग इन'), button:has-text('Sign in')")
             page.wait_for_selector("text=Demo ASHA One")
+            assert page.locator("header .btn-signout").is_visible()
             assert page.locator(".bio-card").count() == 0
 
             # Verify Worker Profile modal opens with role badge, assigned PHC, and Low-Data toggle
@@ -275,6 +276,8 @@ def main():
             npage.locator("dialog input[type='password']").fill("OnboardPass99")
             npage.click("dialog button:has-text('Activate'), dialog button:has-text('सक्रिय')")
             npage.wait_for_selector("text=Onboarded ASHA E2E", timeout=10000)
+            npage.click("header .btn-signout")
+            npage.wait_for_selector("input[autocomplete='username']", timeout=5000)
 
             browser.close()
 
