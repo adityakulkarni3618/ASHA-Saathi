@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import delete, or_, select
 from sqlalchemy.orm import Session
 
-from . import audit, events, ml_assist
+from . import audit, events, ml_assist, webpush
 from .config import get_settings
 from .db import iso, utcnow
 from .integrations import ambulance, phc, sms_gateway
@@ -410,6 +410,17 @@ def record_visit(db: Session, actor: User, op: dict) -> tuple[Visit, bool]:
         db.add(ref)
         db.flush()
         events.queue_notify(db, woman.phc_id)
+        webpush.queue_push_notification(
+            db,
+            phc_id=woman.phc_id,
+            roles=("officer", "admin"),
+            body={
+                "title": "ASHA Saathi: CRITICAL Referral" if a.critical else "ASHA Saathi: New Case for Review",
+                "body": "Immediate PHC officer decision required." if a.critical else "A case was added to your PHC review queue.",
+                "tag": "asha-critical" if a.critical else "asha-queue",
+                "url": "/#/queue",
+            },
+        )
         audit.log(db, None, "referral_opened", "referral", h, {"referral_id": ref.id, "reason": "critical" if a.critical else ("high" if a.level == "high" else "uncertain")})
         queue_sms(db, decrypt(woman.phone_enc), render("under_review", woman.consent_language, code=woman.code), "under_review", h)
         if a.critical:
@@ -460,6 +471,16 @@ def decide_referral(db: Session, officer: User, referral_id: int, decision: str,
     audit.log(db, officer, "referral_" + ref.status, "referral", h,
               {"referral_id": ref.id, "minutes_to_decide": int((ref.decided_at - ref.created_at).total_seconds() // 60), "note_len": len(note)})
     events.queue_notify(db, ref.phc_id)
+    webpush.queue_push_notification(
+        db,
+        user_ids=[asha.id],
+        body={
+            "title": "ASHA Saathi: Referral Approved" if ref.status == "approved" else "ASHA Saathi: Case Reviewed",
+            "body": "Open ASHA Saathi to view the PHC officer's decision.",
+            "tag": f"asha-decision-{ref.id}",
+            "url": "/#/",
+        },
+    )
     return ref
 
 
@@ -506,4 +527,15 @@ def escalate_overdue(db: Session) -> int:
                       render("coordinator_escalated", "en", code=w.code, phc=phc_row.name, minutes=minutes), "coordinator_escalated", h)
         audit.log(db, None, "referral_escalated", "referral", h, {"referral_id": ref.id, "sla_minutes": minutes})
         events.queue_notify(db, ref.phc_id)
+        webpush.queue_push_notification(
+            db,
+            phc_id=ref.phc_id,
+            roles=("officer", "admin"),
+            body={
+                "title": "ASHA Saathi: SLA Overdue Escalation",
+                "body": f"A pending referral exceeded the {minutes}-minute SLA window.",
+                "tag": f"asha-sla-{ref.id}",
+                "url": "/#/queue",
+            },
+        )
     return len(rows)
