@@ -1,6 +1,6 @@
 // PHC officer / admin views. English only: officers work in English; ASHAs see Marathi/Hindi.
 import { api, getSession } from "./api.js";
-import { h, clear, riskTile, reasonList, toast, confirmDialog, fmtDateTime, fmtAgo, fmtDate, initTabGlide, withProgress, vitalsSparkline } from "./ui.js";
+import { h, clear, riskTile, reasonList, toast, confirmDialog, fmtDateTime, fmtAgo, fmtDate, initTabGlide, withProgress, vitalsSparkline, programChartSvg, slaGaugeSvg } from "./ui.js";
 import { symptomName } from "./i18n.js";
 import { subscribeWebPush, unsubscribeWebPush } from "./push.js";
 
@@ -415,7 +415,7 @@ export async function auditView() {
 }
 
 export async function stats(ctx) {
-  const [s, phcs] = await Promise.all([api("/api/stats"), api("/api/stats/phcs")]);
+  const [s, phcs, series] = await Promise.all([api("/api/stats"), api("/api/stats/phcs"), api("/api/stats/timeseries?days=7")]);
   const card = (label, value) => h("div", { class: "stat" }, h("strong", null, value ?? "–"), h("span", null, label));
   const l = s.visits_7d_by_level;
   const ch = s.visits_7d_by_channel || {};
@@ -425,10 +425,14 @@ export async function stats(ctx) {
       h("h1", null, "Programme at a glance"),
       h("div", { class: "row", style: "margin:0" },
         ctx ? h("button", { type: "button", class: "btn btn-quiet", onclick: (e) => withProgress(e.currentTarget, () => ctx.render()) }, "↻ Refresh") : null,
-        h("button", { type: "button", class: "btn btn-secondary", onclick: () => downloadCsv("/api/admin/export/referrals.csv", "asha-saathi-referrals.csv") }, "Download Referrals CSV"))),
+        h("button", { type: "button", class: "btn btn-secondary", onclick: () => downloadCsv("/api/admin/export/referrals.csv", "asha-saathi-referrals.csv") }, "Download Referrals CSV"),
+        h("button", { type: "button", class: "btn btn-quiet", onclick: () => downloadCsv("/api/admin/export/weekly-summary.json", "asha-saathi-weekly-summary.json") }, "Weekly Summary JSON"))),
     h("div", { class: "stats" }, card("Women registered", s.women), card("Overdue revisits", s.overdue_revisits), card("Waiting for review", s.pending), card("Referral decisions", s.decided),
       card("Median minutes to decide", s.median_minutes_to_decision), card("SLA met (%)", s.sla_compliance_pct != null ? `${s.sla_compliance_pct}%` : "–"),
       card("Escalated (no reply in time)", s.escalated_total), card("Consent withdrawals", s.consent_withdrawals)),
+    h("div", { class: "split", style: "margin-top:.75rem" },
+      programChartSvg(series),
+      slaGaugeSvg(s.sla_compliance_pct)),
     h("h2", null, "Visits in the last 7 days"), h("div", { class: "stats" }, card("Low", l.low), card("Watch", l.watch), card("High", l.high)),
     h("h2", null, "Visits by channel (7 days)"), h("div", { class: "stats" }, card("ASHA App", ch.app || 0), card("Voice / Dictation", ch.voice || 0), card("Basic Phone SMS", ch.sms || 0), card("Basic Phone IVR", ch.ivr || 0)),
     Object.keys(o).length ? [h("h2", null, "Referral outcomes"), h("div", { class: "stats" }, Object.entries(o).map(([k, v]) => card(OUTCOME_LABELS[k] || k, v)))] : null,
@@ -489,6 +493,25 @@ export async function adminView(ctx) {
   const pDist = h("input", { class: "input", placeholder: "District" });
   const pCoord = h("input", { class: "input", placeholder: "Block coordinator name" });
   const pPhone = h("input", { class: "input", placeholder: "Coordinator mobile (for SLA alerts)" });
+  const pSla = h("input", { class: "input num", type: "number", min: 5, max: 240, placeholder: "SLA mins (default 30)" });
+  const pDeskPhone = h("input", { class: "input", placeholder: "PHC emergency/desk phone (e.g. 104)" });
+  const pFruName = h("input", { class: "input", placeholder: "Nearest FRU / Hospital name" });
+  const pFruPhone = h("input", { class: "input", placeholder: "FRU phone (e.g. 102)" });
+  const pHours = h("input", { class: "input", value: "24x7 Labor Room · OPD 09:00–17:00", placeholder: "Working hours" });
+  let pBlood = false;
+  const probeBox = h("div", { class: "chips", style: "margin:.5rem 0 0" });
+
+  const renderProbeChips = (rep) => {
+    clear(probeBox);
+    if (!rep) return;
+    const mkChip = (label, ok, extra) => h("span", { class: "chip " + (ok ? "ok" : "chip-due") }, `${label}: ${extra}`);
+    probeBox.append(
+      mkChip("SMS (" + rep.sms.provider + ")", rep.sms.configured && rep.sms.reachable !== false, rep.sms.missing?.length ? "missing " + rep.sms.missing.join(",") : rep.sms.reachable === true ? "reachable" : "ready"),
+      mkChip("PHC (" + rep.phc.provider + ")", rep.phc.configured && rep.phc.reachable !== false, rep.phc.missing?.length ? "missing " + rep.phc.missing.join(",") : rep.phc.reachable === true ? "reachable" : "ready"),
+      mkChip("ABDM (" + rep.abdm.provider + ")", rep.abdm.configured && rep.abdm.reachable !== false, rep.abdm.missing?.length ? "missing " + rep.abdm.missing.join(",") : rep.abdm.reachable === true ? "reachable" : "ready"),
+      mkChip("Whisper", rep.whisper.installed, rep.whisper.installed ? rep.whisper.model : "not installed"),
+    );
+  };
 
   const invRole = h("select", { class: "input" }, [["asha", "asha"], ["officer", "officer"]].map(([k, l]) => h("option", { value: k }, l)));
   const invPhc = h("select", { class: "input" }, phcs.map((p) => h("option", { value: p.id }, p.name)));
@@ -510,6 +533,15 @@ export async function adminView(ctx) {
       h("div", { class: "stat" }, h("strong", null, `${sys.adapters.sms} / ${sys.adapters.phc} / ${sys.adapters.abdm}`), h("span", null, "Adapters (SMS / PHC / ABDM)")),
       h("div", { class: "stat" }, h("strong", null, `${sys.outbox.sent} sent · ${sys.outbox.queued} queued`), h("span", null, `Worker: ${sys.background_worker ? "on" : "off"} · Redis: ${sys.redis_configured ? (sys.redis_ok ? "connected" : "fallback") : "memory"} · ML: ${sys.risk_model_present ? "on" : "off"}`)),
       h("div", { class: "stat" }, h("strong", null, String(sys.webauthn_credentials ?? 0)), h("span", null, "Enrolled Biometric Passkeys"))),
+    h("div", { class: "row", style: "margin:.6rem 0" },
+      h("button", { type: "button", class: "btn btn-secondary", onclick: (e) => withProgress(e.currentTarget, async () => {
+        try {
+          const rep = await api("/api/admin/adapters/probe?live=true", { method: "POST" });
+          renderProbeChips(rep);
+          toast("Adapter readiness probe finished", "ok");
+        } catch (err) { toast(err.message, "err"); }
+      }) }, "🔍 Run Live Adapter Probe")),
+    probeBox,
     h("h2", null, "Users (ASHAs, Officers, Admins)"),
     h("div", { class: "card", style: "flex-direction:column;align-items:stretch" },
       h("div", { class: "row" }, uName, uFull, uPass, uRole, uPhc, uPhone, uLang),
@@ -548,26 +580,58 @@ export async function adminView(ctx) {
     h("h2", null, "PHCs & Block Coordinators"),
     h("div", { class: "card", style: "flex-direction:column;align-items:stretch" },
       h("div", { class: "row" }, pName, pBlock, pDist, pCoord, pPhone),
+      h("div", { class: "row" }, pSla, pDeskPhone, pFruName, pFruPhone, pHours),
+      h("label", { class: "choice", style: "margin:.2rem 0 .6rem" }, h("input", { type: "checkbox", onchange: (e) => (pBlood = e.target.checked) }), "24x7 Blood Bank at FRU"),
       h("button", { class: "btn btn-secondary", onclick: async () => {
         try {
-          await api("/api/admin/phcs", { method: "POST", body: { name: pName.value, block: pBlock.value, district: pDist.value, coordinator_name: pCoord.value, coordinator_phone: pPhone.value || null } });
+          await api("/api/admin/phcs", { method: "POST", body: {
+            name: pName.value, block: pBlock.value, district: pDist.value, coordinator_name: pCoord.value, coordinator_phone: pPhone.value || null,
+            sla_minutes: pSla.value ? Number(pSla.value) : null, phc_phone: pDeskPhone.value, fru_name: pFruName.value, fru_phone: pFruPhone.value,
+            working_hours: pHours.value, blood_bank: pBlood,
+          } });
           toast("PHC added", "ok"); ctx.render();
         } catch (e) { toast(e.message, "err"); }
       } }, "Add PHC")),
     h("table", { class: "table" },
-      h("thead", null, h("tr", null, ["ID", "PHC", "Block", "District", "Coordinator", "Alert Phone", "Action"].map((x) => h("th", null, x)))),
-      h("tbody", null, phcs.map((p) => h("tr", null, h("td", null, p.id), h("td", null, p.name), h("td", null, p.block || "–"), h("td", null, p.district || "–"), h("td", null, p.coordinator_name || "–"), h("td", null, p.has_coordinator_phone ? "Configured" : "None"),
+      h("thead", null, h("tr", null, ["ID", "PHC", "Block / District", "SLA", "PHC / FRU Phones", "Coordinator", "Action"].map((x) => h("th", null, x)))),
+      h("tbody", null, phcs.map((p) => h("tr", null,
+        h("td", null, p.id),
+        h("td", null, p.name),
+        h("td", null, [p.block, p.district].filter(Boolean).join(" · ") || "–"),
+        h("td", null, `${p.sla_minutes || sys.sla_minutes}m`),
+        h("td", { class: "small" }, [p.phc_phone ? `PHC ${p.phc_phone}` : null, p.fru_phone ? `FRU ${p.fru_phone}` : null, p.blood_bank ? "Blood Bank" : null].filter(Boolean).join(" · ") || "–"),
+        h("td", null, (p.coordinator_name || "–") + (p.has_coordinator_phone ? " ✓" : "")),
         h("td", null, h("button", { class: "btn btn-quiet", onclick: () => {
           const cName = h("input", { class: "input", value: p.coordinator_name || "" });
           const cPhone = h("input", { class: "input", placeholder: "New 10-digit mobile (optional)" });
+          const cSla = h("input", { class: "input num", type: "number", min: 5, max: 240, value: p.sla_minutes ?? "" });
+          const cPhcPhone = h("input", { class: "input", value: p.phc_phone || "" });
+          const cFruName = h("input", { class: "input", value: p.fru_name || "" });
+          const cFruPhone = h("input", { class: "input", value: p.fru_phone || "" });
+          const cHours = h("input", { class: "input", value: p.working_hours || "" });
+          let cBlood = Boolean(p.blood_bank);
           const dlg = h("dialog", { class: "dialog" },
             h("h2", null, `Edit ${p.name}`),
             h("label", { class: "field" }, h("span", { class: "field-label" }, "Coordinator name"), cName),
             h("label", { class: "field" }, h("span", { class: "field-label" }, "Alert phone"), cPhone),
+            h("label", { class: "field" }, h("span", { class: "field-label" }, "SLA response window (minutes)"), cSla),
+            h("label", { class: "field" }, h("span", { class: "field-label" }, "PHC desk phone"), cPhcPhone),
+            h("label", { class: "field" }, h("span", { class: "field-label" }, "Nearest FRU / Hospital"), cFruName),
+            h("label", { class: "field" }, h("span", { class: "field-label" }, "FRU phone"), cFruPhone),
+            h("label", { class: "field" }, h("span", { class: "field-label" }, "Working hours"), cHours),
+            h("label", { class: "choice" }, h("input", { type: "checkbox", checked: cBlood, onchange: (e) => (cBlood = e.target.checked) }), "24x7 Blood Bank at FRU"),
             h("div", { class: "row" },
               h("button", { class: "btn btn-quiet", onclick: () => dlg.close() }, "Cancel"),
               h("button", { class: "btn btn-primary", onclick: async () => {
-                const body = { coordinator_name: cName.value };
+                const body = {
+                  coordinator_name: cName.value,
+                  phc_phone: cPhcPhone.value,
+                  fru_name: cFruName.value,
+                  fru_phone: cFruPhone.value,
+                  working_hours: cHours.value,
+                  blood_bank: cBlood,
+                };
+                if (cSla.value.trim()) body.sla_minutes = Number(cSla.value);
                 if (cPhone.value.trim()) body.coordinator_phone = cPhone.value.trim();
                 try { await api(`/api/admin/phcs/${p.id}`, { method: "PATCH", body }); dlg.close(); toast("PHC updated", "ok"); ctx.render(); }
                 catch (e) { toast(e.message, "err"); }

@@ -435,6 +435,76 @@ export function vitalsSparkline(points, ariaLabel = "Vitals trend across recent 
       h("span", { style: "color:#0b5d51;font-weight:700" }, "● Haemoglobin")));
 }
 
+export function programChartSvg(days) {
+  if (!Array.isArray(days) || !days.length) return null;
+  const maxTotal = Math.max(1, ...days.map((d) => d.total || 0));
+  const w = 320, hPx = 112, barW = 24, gap = (w - 28 - days.length * barW) / Math.max(1, days.length - 1);
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("viewBox", `0 0 ${w} ${hPx + 22}`);
+  svg.setAttribute("class", "trend-chart");
+  svg.setAttribute("aria-label", "7-day visits by risk level");
+
+  const add = (tag, attrs, txt) => {
+    const el = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+    if (txt != null) el.textContent = String(txt);
+    svg.append(el);
+  };
+
+  days.forEach((d, idx) => {
+    const x = 14 + idx * (barW + gap);
+    const scale = (n) => Math.round(((n || 0) / maxTotal) * (hPx - 14));
+    let yCur = hPx;
+    for (const [k, color] of [["low", "#157347"], ["watch", "#c47f00"], ["high", "#a8221b"]]) {
+      const segH = scale(d[k]);
+      if (segH > 0) {
+        yCur -= segH;
+        add("rect", { x: x.toFixed(1), y: yCur, width: barW, height: segH, rx: 3, fill: color });
+      }
+    }
+    if ((d.total || 0) === 0) {
+      add("rect", { x: x.toFixed(1), y: hPx - 3, width: barW, height: 3, rx: 1.5, fill: "#cbd5d1" });
+    } else {
+      add("text", { x: (x + barW / 2).toFixed(1), y: Math.max(10, yCur - 3), "text-anchor": "middle", "font-size": "9.5", fill: "currentColor" }, d.total);
+    }
+    add("text", { x: (x + barW / 2).toFixed(1), y: hPx + 14, "text-anchor": "middle", "font-size": "9", opacity: "0.72", fill: "currentColor" }, String(d.date || "").slice(5));
+  });
+
+  return h("div", { class: "card chart-card" },
+    h("strong", null, "7-Day Screening Volume & Risk Mix"),
+    svg,
+    h("div", { class: "row small muted", style: "margin:0" },
+      h("span", { style: "color:#157347;font-weight:700" }, "● Low"),
+      h("span", { style: "color:#c47f00;font-weight:700" }, "● Watch"),
+      h("span", { style: "color:#a8221b;font-weight:700" }, "● High")));
+}
+
+export function slaGaugeSvg(pct) {
+  const val = pct == null ? null : Math.max(0, Math.min(100, Number(pct)));
+  const r = 28, c = 2 * Math.PI * r;
+  const dash = val == null ? 0 : (val / 100) * c;
+  const color = val == null ? "#94a3b8" : val >= 85 ? "#157347" : val >= 60 ? "#c47f00" : "#a8221b";
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("viewBox", "0 0 72 72");
+  svg.setAttribute("width", "72");
+  svg.setAttribute("height", "72");
+  svg.setAttribute("aria-label", "SLA compliance gauge");
+  const mk = (attrs, txt) => {
+    const el = document.createElementNS(NS, txt != null ? "text" : "circle");
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+    if (txt != null) el.textContent = txt;
+    svg.append(el);
+  };
+  mk({ cx: 36, cy: 36, r, fill: "none", stroke: "#dce5e1", "stroke-width": 7 });
+  if (dash > 0) {
+    mk({ cx: 36, cy: 36, r, fill: "none", stroke: color, "stroke-width": 7, "stroke-linecap": "round", "stroke-dasharray": `${dash.toFixed(1)} ${c.toFixed(1)}`, transform: "rotate(-90 36 36)" });
+  }
+  mk({ x: 36, y: 40, "text-anchor": "middle", "font-size": "13.5", "font-weight": "800", fill: "currentColor" }, val == null ? "–" : `${Math.round(val)}%`);
+  return h("div", { class: "card chart-card sla-gauge-card" },
+    svg,
+    h("div", null, h("strong", null, "30-Min SLA Compliance"), h("p", { class: "muted small", style: "margin:.2rem 0 0" }, val == null ? "No decided referrals yet." : "Share of referrals decided within SLA window.")));
+}
+
 export function playBiometricSequence({ verifyFn, onDone, realFace = false, expectedVectors = null, onFaceCaptured = null } = {}) {
   const reduced = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
   if (reduced && !realFace) {

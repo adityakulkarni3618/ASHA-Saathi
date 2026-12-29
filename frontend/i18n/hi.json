@@ -293,5 +293,16 @@
   "low_data_on": "डेटा बचत चालू (एनिमेशन बंद)",
   "low_data_off": "सामान्य मोड",
   "bio_remove_btn": "पासकी हटाएँ",
-  "bio_removed_ok": "डिवाइस पासकी हटाई गई"
+  "bio_removed_ok": "डिवाइस पासकी हटाई गई",
+  "due_week_title": "आज और इस सप्ताह की जाँच",
+  "due_today": "आज देय",
+  "due_in_d": "{n} दिन में",
+  "start_visit_short": "जाँच",
+  "milestone_pnc": "प्रसव बाद दिन {n}",
+  "milestone_anc": "{n} सप्ताह ANC",
+  "facility_directory": "PHC और आपातकालीन संपर्क",
+  "call_phc": "PHC को कॉल करें",
+  "call_fru": "FRU को कॉल ({name})",
+  "blood_bank_yes": "ब्लड बैंक उपलब्ध",
+  "sync_conflict_hint": "कुछ रिकॉर्ड सिंक नहीं हो सके (संभवतः सहमति वापस ली गई या दूसरे फ़ोन से अपडेट हुआ)। सूची रीफ़्रेश करें और फिर प्रयास करें या हटाएँ।"
 }

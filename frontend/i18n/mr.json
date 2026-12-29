@@ -293,5 +293,16 @@
   "low_data_on": "डेटा बचत सुरू (अ‍ॅनिमेशन बंद)",
   "low_data_off": "सामान्य मोड",
   "bio_remove_btn": "पासकी काढा",
-  "bio_removed_ok": "डिव्हाइस पासकी काढली"
+  "bio_removed_ok": "डिव्हाइस पासकी काढली",
+  "due_week_title": "आज व या आठवड्यातील भेटी",
+  "due_today": "आज देय",
+  "due_in_d": "{n} दिवसांत",
+  "start_visit_short": "तपासणी",
+  "milestone_pnc": "प्रसूतीनंतर दिवस {n}",
+  "milestone_anc": "{n} आठवडे ANC",
+  "facility_directory": "PHC व आपत्कालीन संपर्क",
+  "call_phc": "PHC ला कॉल करा",
+  "call_fru": "FRU ला कॉल ({name})",
+  "blood_bank_yes": "रक्तपेढी उपलब्ध",
+  "sync_conflict_hint": "काही नोंदी पाठवता आल्या नाहीत (संमती मागे घेतली किंवा दुसऱ्या फोनवर बदल असू शकतो). यादी ताजी करून पुन्हा प्रयत्न करा किंवा काढा."
 }

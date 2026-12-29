@@ -197,6 +197,7 @@ async function doRefresh() {
     const url = lastBoot ? `/api/bootstrap?since=${encodeURIComponent(lastBoot)}` : "/api/bootstrap";
     const data = await api(url);
     await kvSet("villages", data.villages);
+    if (data.phc) await kvSet("phcInfo", data.phc);
     const queue = await queueAll();
     const withdrawing = new Set(queue.filter((i) => i.op.op === "withdraw_consent").map((i) => i.op.woman_code));
     const deltaWomen = data.women.filter((w) => !withdrawing.has(w.code)).map((w) => ({ ...w, local: false, visits: w.visits.map((v) => ({ ...v, state: "sent" })) }));
