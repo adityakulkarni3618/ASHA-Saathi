@@ -11,6 +11,47 @@ const dec = new TextDecoder();
 let activeKey = null;
 let pinEnabled = false;
 let locked = false;
+let worker = null;
+let reqSeq = 0;
+const pending = new Map();
+
+function ensureWorker() {
+  if (worker || typeof Worker === "undefined") return worker;
+  try {
+    worker = new Worker("/js/crypto-worker.js");
+    worker.addEventListener("message", (e) => {
+      const { id, ok, result, error } = e.data || {};
+      const entry = pending.get(id);
+      if (!entry) return;
+      pending.delete(id);
+      if (ok) entry.resolve(result);
+      else entry.reject(new Error(error));
+    });
+    worker.addEventListener("error", () => {
+      for (const [, entry] of pending) entry.reject(new Error("worker_failed"));
+      pending.clear();
+      worker = null;
+    });
+  } catch {
+    worker = null;
+  }
+  return worker;
+}
+
+function callWorker(cmd, payload) {
+  const w = ensureWorker();
+  if (!w) return null;
+  return new Promise((resolve, reject) => {
+    const id = ++reqSeq;
+    pending.set(id, { resolve, reject });
+    try {
+      w.postMessage({ id, cmd, ...payload });
+    } catch (err) {
+      pending.delete(id);
+      reject(err);
+    }
+  });
+}
 
 const b64 = (buf) => {
   const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
@@ -31,6 +72,10 @@ async function ensureDeviceKey() {
 }
 
 async function derivePinKey(pin, saltB64) {
+  try {
+    const wRes = callWorker("derivePin", { pin, saltB64 });
+    if (wRes) return await wRes;
+  } catch {}
   const base = await subtle.importKey("raw", enc.encode(String(pin)), "PBKDF2", false, ["deriveKey"]);
   return subtle.deriveKey(
     { name: "PBKDF2", salt: unb64(saltB64), iterations: 100000, hash: "SHA-256" },
@@ -42,12 +87,27 @@ async function derivePinKey(pin, saltB64) {
 }
 
 async function encryptPayload(key, obj) {
+  try {
+    const wRes = callWorker("encrypt", { key, obj });
+    if (wRes) return await wRes;
+  } catch {}
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const ct = await subtle.encrypt({ name: "AES-GCM", iv }, key, enc.encode(JSON.stringify(obj)));
   return { iv: b64(iv), ct: b64(ct) };
 }
 
 async function decryptPayload(key, row) {
+  try {
+    const wRes = callWorker("decrypt", { key, row });
+    if (wRes) return await wRes;
+  } catch (err) {
+    // Only fall back on worker plumbing issues; genuine key mismatch throws DOMException
+    if (err?.message === "worker_failed") {
+      const pt = await subtle.decrypt({ name: "AES-GCM", iv: unb64(row.iv) }, key, unb64(row.ct));
+      return JSON.parse(dec.decode(pt));
+    }
+    throw err;
+  }
   const pt = await subtle.decrypt({ name: "AES-GCM", iv: unb64(row.iv) }, key, unb64(row.ct));
   return JSON.parse(dec.decode(pt));
 }
