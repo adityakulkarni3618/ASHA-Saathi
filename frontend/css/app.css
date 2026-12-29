@@ -560,3 +560,5 @@ html[data-theme="dark"] .login-card {
 .chart-card { flex-direction: column; align-items: stretch; gap: .55rem; width: 100%; }
 .trend-chart { width: 100%; height: auto; display: block; max-height: 170px; }
 .sla-gauge-card { flex-direction: row; align-items: center; gap: .9rem; }
+.tour-hero { font-size: 2.3rem; line-height: 1; text-align: center; padding: .4rem 0; }
+.print-slip { max-width: 440px; }
