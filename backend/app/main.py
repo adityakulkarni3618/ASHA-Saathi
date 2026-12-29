@@ -101,6 +101,8 @@ async def security_headers(request: Request, call_next):
     )
     if request.url.path.startswith("/api"):
         resp.headers["Cache-Control"] = "no-store"  # never let a proxy or browser keep health data
+    elif request.url.path == "/" or request.url.path.endswith((".js", ".css", ".html", ".webmanifest", ".json")):
+        resp.headers["Cache-Control"] = "no-cache"  # revalidate app shell so ES modules stay in sync
     if settings.is_production:
         log.info("req_id=%s method=%s path=%s status=%s ms=%.1f",
                  req_id, request.method, request.url.path, resp.status_code, (time.monotonic() - t0) * 1000)
