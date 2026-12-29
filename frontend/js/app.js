@@ -46,10 +46,10 @@ applyLowData(getLowData());
 // ------------------------------------------------------------------------------------- shell
 function chip() {
   const pending = state.pending + state.failed;
-  return h("span", { class: "conn " + (state.online ? "on" : "off"), id: "conn" },
+  const label = (state.online ? t("online") : t("offline")) + (pending ? " · " + t("pending_n", { n: pending }) : "");
+  return h("span", { class: "conn " + (state.online ? "on" : "off"), id: "conn", title: label, "aria-label": label },
     h("span", { class: "conn-dot", "aria-hidden": "true" }),
-    state.online ? t("online") : t("offline"),
-    pending ? " · " + t("pending_n", { n: pending }) : "");
+    pending ? h("span", { class: "conn-count" }, String(pending)) : null);
 }
 function openPasswordDialog() {
   const cur = h("input", { class: "input", type: "password", autocomplete: "current-password" });
@@ -219,41 +219,92 @@ async function openProfileDialog() {
   dlg.showModal();
 }
 
+let closeHeaderMenus = null;
+function bindHeaderMenuDismiss() {
+  if (closeHeaderMenus) return;
+  closeHeaderMenus = () => document.querySelectorAll(".hdr-menu:not([hidden])").forEach((m) => (m.hidden = true));
+  document.addEventListener("click", (e) => {
+    if (!e.target?.closest?.(".hdr-pop-wrap")) closeHeaderMenus();
+  });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeHeaderMenus(); });
+}
+
 function header() {
+  bindHeaderMenuDismiss();
   const user = ctx.user;
-  const curLangIdx = Math.max(0, LANGS.findIndex(([l]) => l === getLang()));
-  const [, curLangLabel] = LANGS[curLangIdx];
-  const [, nextLangLabel] = LANGS[(curLangIdx + 1) % LANGS.length];
+  const curLang = getLang();
+  const curCode = curLang.toUpperCase();
   const dark = getTheme() === "dark";
   const shortName = user ? (user.full_name || user.username).split(/\s+/)[0] : "";
-  return h("header", { class: "top no-print" },
-    h("a", { href: "#/", class: "brand" }, h("img", { src: "/icons/icon-192.png", alt: "", width: 28, height: 28 }), user && user.role !== "asha" ? "ASHA Saathi · PHC" : t("app_name")),
-    user?.role === "asha" || !user ? h("button", {
-      type: "button",
-      class: "lang lang-cycle",
-      title: `${t("lang_switch")}: ${nextLangLabel}`,
-      "aria-label": `${t("lang_switch")} (${curLangLabel})`,
-      onclick: () => {
-        const next = LANGS[(curLangIdx + 1) % LANGS.length][0];
-        setLang(next);
-        route();
-      },
-    }, uiIcon("globe"), curLangLabel + " ↻") : null,
-    h("button", {
-      type: "button",
-      class: "lang btn-theme",
-      "aria-pressed": dark ? "true" : "false",
-      "aria-label": dark ? t("theme_light") : t("theme_dark"),
-      onclick: () => { applyTheme(dark ? "light" : "dark"); route(); },
-    }, uiIcon(dark ? "sun" : "moon"), dark ? t("theme_light") : t("theme_dark")),
-    ctx.installPrompt ? h("button", { type: "button", class: "btn btn-quiet signout", onclick: async () => {
+  const pending = state.pending + state.failed;
+
+  const langMenu = h("div", { class: "hdr-menu", hidden: true },
+    LANGS.map(([code, label]) =>
+      h("button", {
+        type: "button",
+        class: "hdr-menu-item" + (curLang === code ? " on" : ""),
+        onclick: () => { langMenu.hidden = true; setLang(code); route(); },
+      }, h("span", { class: "mono small", style: "opacity:.72" }, code.toUpperCase()), label)));
+
+  const navMenu = h("div", { class: "hdr-menu", hidden: true },
+    user?.role === "asha" ? h("div", { class: "hdr-menu-status" },
+      h("span", { class: "conn-dot" + (state.online ? " on" : " off") }),
+      h("span", null, (state.online ? t("online") : t("offline")) + (pending ? " · " + t("pending_n", { n: pending }) : ""))) : null,
+    user ? h("button", { type: "button", class: "hdr-menu-item btn-profile", onclick: () => { navMenu.hidden = true; openProfileDialog(); } }, uiIcon("user"), shortName + " · " + t("profile_title")) : null,
+    user?.role === "asha" && !isVaultLocked() ? h("button", { type: "button", class: "hdr-menu-item", onclick: () => { navMenu.hidden = true; openPinDialog(); } }, uiIcon("lock"), t("pin_btn")) : null,
+    ctx.installPrompt ? h("button", { type: "button", class: "hdr-menu-item", onclick: async () => {
+      navMenu.hidden = true;
       const p = ctx.installPrompt; ctx.installPrompt = null;
       await p.prompt(); await p.userChoice.catch(() => {}); route();
     } }, t("install_app")) : null,
-    user ? h("button", { type: "button", class: "btn btn-quiet signout btn-profile", "aria-label": t("profile_title"), onclick: openProfileDialog }, uiIcon("user"), shortName) : null,
-    user?.role === "asha" && !isVaultLocked() ? h("button", { type: "button", class: "btn btn-quiet signout", onclick: openPinDialog }, uiIcon("lock"), t("pin_btn")) : null,
-    user ? h("button", { type: "button", class: "btn btn-quiet signout btn-signout", "aria-label": t("sign_out"), onclick: () => signOut(false) }, uiIcon("logout"), t("sign_out")) : null,
-    user?.role === "asha" ? chip() : null);
+    !user ? h("button", { type: "button", class: "hdr-menu-item", onclick: () => { navMenu.hidden = true; ctx.go("/status"); } }, uiIcon("search"), t("status_short")) : null,
+    user ? h("button", { type: "button", class: "hdr-menu-item danger", onclick: () => { navMenu.hidden = true; signOut(false); } }, uiIcon("logout"), t("sign_out")) : null);
+
+  const toggleMenu = (target, other) => {
+    const next = target.hidden;
+    if (other) other.hidden = true;
+    target.hidden = !next;
+  };
+
+  return h("header", { class: "top no-print" },
+    h("a", { href: "#/", class: "brand" },
+      h("img", { src: "/icons/icon-192.png", alt: "", width: 26, height: 26 }),
+      h("span", null, user && user.role !== "asha" ? "ASHA Saathi · PHC" : t("app_name")),
+      user?.role === "asha" ? chip() : null),
+    h("div", { class: "hdr-actions" },
+      h("button", {
+        type: "button",
+        class: "hdr-btn hdr-icon btn-theme",
+        title: dark ? t("theme_light") : t("theme_dark"),
+        "aria-pressed": dark ? "true" : "false",
+        "aria-label": dark ? t("theme_light") : t("theme_dark"),
+        onclick: () => { applyTheme(dark ? "light" : "dark"); route(); },
+      }, uiIcon(dark ? "sun" : "moon")),
+      user?.role === "asha" || !user ? h("div", { class: "hdr-pop-wrap" },
+        h("button", {
+          type: "button",
+          class: "hdr-btn hdr-lang lang-cycle",
+          title: t("lang_switch"),
+          "aria-label": `${t("lang_switch")} (${curCode})`,
+          onclick: (e) => { e.stopPropagation(); toggleMenu(langMenu, navMenu); },
+        }, h("span", null, curCode), uiIcon("chevron")),
+        langMenu) : null,
+      user ? h("button", {
+        type: "button",
+        class: "hdr-btn hdr-icon btn-signout",
+        title: t("sign_out"),
+        "aria-label": t("sign_out"),
+        onclick: () => signOut(false),
+      }, uiIcon("logout")) : null,
+      h("div", { class: "hdr-pop-wrap" },
+        h("button", {
+          type: "button",
+          class: "hdr-btn hdr-icon btn-menu",
+          title: "Menu",
+          "aria-label": "Menu",
+          onclick: (e) => { e.stopPropagation(); toggleMenu(navMenu, langMenu); },
+        }, uiIcon("menu")),
+        navMenu)));
 }
 function openPinDialog() {
   const pinIn = h("input", { class: "input num", type: "password", inputmode: "numeric", maxlength: 6, placeholder: "••••", "aria-label": t("pin_enter") });
