@@ -1,6 +1,6 @@
 // PHC officer / admin views. English only: officers work in English; ASHAs see Marathi/Hindi.
 import { api, getSession } from "./api.js";
-import { h, clear, riskTile, reasonList, toast, confirmDialog, fmtDateTime, fmtAgo, fmtDate, initTabGlide, withProgress, vitalsSparkline, programChartSvg, slaGaugeSvg } from "./ui.js";
+import { h, clear, riskTile, reasonList, toast, confirmDialog, fmtDateTime, fmtAgo, fmtDate, initTabGlide, withProgress, vitalsSparkline, programChartSvg, slaGaugeSvg } from "./ui.js?v=33";
 import { symptomName } from "./i18n.js";
 import { subscribeWebPush, unsubscribeWebPush } from "./push.js";
 

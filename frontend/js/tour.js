@@ -1,6 +1,6 @@
 // Interactive bilingual Field Guide / Sandbox Walkthrough for ASHAs (writes zero patient data).
 import { t } from "./i18n.js";
-import { h, clear, speakBtn } from "./ui.js";
+import { h, clear, speakBtn } from "./ui.js?v=33";
 
 const STEPS = [
   ["tour_s1_t", "tour_s1_b", "🗣️"],

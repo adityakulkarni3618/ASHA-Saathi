@@ -1,7 +1,7 @@
 // App-shell cache so the app opens with no network. API calls are never cached here:
 // health data stays out of the browser cache (the app keeps its own offline copy in IndexedDB,
 // which is wiped on sign-out).
-const CACHE = "asha-saathi-v32";
+const CACHE = "asha-saathi-v33";
 const SHELL = ["/", "/index.html", "/manifest.webmanifest", "/css/app.css", "/icons/icon-192.png", "/icons/icon-512.png",
   "/audio/low.wav", "/audio/watch.wav", "/audio/high.wav", "/audio/uncertain.wav",
   "/i18n/en.json", "/i18n/mr.json", "/i18n/hi.json",
@@ -20,7 +20,7 @@ self.addEventListener("fetch", (e) => {
     const fallback = async () => (await cache.match(e.request, { ignoreSearch: true })) || (e.request.mode === "navigate" ? await cache.match("/index.html") : null);
     try {
       const ctl = new AbortController();
-      const timer = setTimeout(() => ctl.abort(), 1500);
+      const timer = setTimeout(() => ctl.abort(), 4000);
       const res = await fetch(e.request, { cache: "no-cache", signal: ctl.signal });
       clearTimeout(timer);
       if (res && res.ok) cache.put(e.request, res.clone());
