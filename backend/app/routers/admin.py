@@ -44,7 +44,14 @@ def _phc_view(p: PHC) -> dict:
         "fru_phone": p.fru_phone or "",
         "working_hours": p.working_hours or "",
         "blood_bank": bool(p.blood_bank),
+        "duty_status": p.duty_status or "on_duty",
+        "duty_note": p.duty_note or "",
+        "custom_advice": list(p.custom_advice or []),
     }
+
+
+def _clean_advice(items: list[str] | None) -> list[str]:
+    return [str(x).strip()[:160] for x in (items or []) if str(x).strip()][:10]
 
 
 @router.get("/system")
@@ -108,6 +115,9 @@ def create_phc(body: PhcCreateIn, user: User = Depends(require("admin")), db: Se
         fru_phone=body.fru_phone.strip(),
         working_hours=body.working_hours.strip(),
         blood_bank=bool(body.blood_bank),
+        duty_status=body.duty_status,
+        duty_note=body.duty_note.strip(),
+        custom_advice=_clean_advice(body.custom_advice),
     )
     db.add(p)
     db.flush()
@@ -144,6 +154,12 @@ def patch_phc(phc_id: int, body: PhcPatchIn, user: User = Depends(require("admin
         p.working_hours = body.working_hours.strip()
     if body.blood_bank is not None:
         p.blood_bank = bool(body.blood_bank)
+    if body.duty_status is not None:
+        p.duty_status = body.duty_status
+    if body.duty_note is not None:
+        p.duty_note = body.duty_note.strip()
+    if body.custom_advice is not None:
+        p.custom_advice = _clean_advice(body.custom_advice)
     audit.log(db, user, "phc_updated", "phc", str(p.id), {})
     db.commit()
     return _phc_view(p)

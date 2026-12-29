@@ -20,6 +20,9 @@ class PHC(Base):
     fru_phone: Mapped[str] = mapped_column(String(24), default="")
     working_hours: Mapped[str] = mapped_column(String(120), default="24x7 Labor Room · OPD 09:00–17:00")
     blood_bank: Mapped[bool] = mapped_column(Boolean, default=False)
+    duty_status: Mapped[str] = mapped_column(String(20), default="on_duty")  # on_duty | away_fru
+    duty_note: Mapped[str] = mapped_column(String(200), default="")
+    custom_advice: Mapped[list] = mapped_column(JSON, default=list)
 
 
 class Village(Base):

@@ -408,7 +408,14 @@ def record_visit(db: Session, actor: User, op: dict) -> tuple[Visit, bool]:
     if a.needs_officer:
         phc_row = db.get(PHC, woman.phc_id)
         sla_minutes = (phc_row.sla_minutes if phc_row and phc_row.sla_minutes else get_settings().sla_minutes)
-        ref = Referral(visit_id=v.id, woman_id=woman.id, phc_id=woman.phc_id, due_at=now + timedelta(minutes=sla_minutes))
+        away_fru = bool(phc_row and phc_row.duty_status == "away_fru")
+        ref = Referral(
+            visit_id=v.id,
+            woman_id=woman.id,
+            phc_id=woman.phc_id,
+            due_at=now + timedelta(minutes=sla_minutes),
+            escalated_at=now if away_fru else None,
+        )
         db.add(ref)
         db.flush()
         events.queue_notify(db, woman.phc_id)
@@ -418,13 +425,26 @@ def record_visit(db: Session, actor: User, op: dict) -> tuple[Visit, bool]:
             roles=("officer", "admin"),
             body={
                 "title": "ASHA Saathi: CRITICAL Referral" if a.critical else "ASHA Saathi: New Case for Review",
-                "body": "Immediate PHC officer decision required." if a.critical else "A case was added to your PHC review queue.",
+                "body": (
+                    "PHC marked Away-FRU: case auto-escalated to coordinator."
+                    if away_fru
+                    else ("Immediate PHC officer decision required." if a.critical else "A case was added to your PHC review queue.")
+                ),
                 "tag": "asha-critical" if a.critical else "asha-queue",
                 "url": "/#/queue",
             },
         )
-        audit.log(db, None, "referral_opened", "referral", h, {"referral_id": ref.id, "reason": "critical" if a.critical else ("high" if a.level == "high" else "uncertain")})
+        audit.log(db, None, "referral_opened", "referral", h, {"referral_id": ref.id, "reason": "critical" if a.critical else ("high" if a.level == "high" else "uncertain"), "away_auto_escalated": away_fru})
         queue_sms(db, decrypt(woman.phone_enc), render("under_review", woman.consent_language, code=woman.code), "under_review", h)
+        if away_fru and phc_row and phc_row.coordinator_phone_enc:
+            queue_sms(
+                db,
+                decrypt(phc_row.coordinator_phone_enc),
+                render("coordinator_escalated", "en", code=woman.code, phc=phc_row.name, minutes=0),
+                "coordinator_escalated",
+                h,
+            )
+            audit.log(db, None, "referral_escalated", "referral", h, {"referral_id": ref.id, "reason": "phc_away_fru"})
         if a.critical:
             amb = ambulance.prompt_108(True)
             audit.log(db, None, "ambulance_prompted", "visit", h, {"number": amb["number"], "auto_dispatch": False})
