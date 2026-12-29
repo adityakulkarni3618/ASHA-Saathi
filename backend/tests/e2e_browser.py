@@ -80,6 +80,9 @@ def main():
                 page.click("button.lang-cycle")
             page.wait_for_selector("text=New visit")
             assert page.locator(".facility-card").count() >= 1
+            page.click("button.btn-tour")
+            page.wait_for_selector("dialog.tour-dialog >> text=1 / 4", timeout=5000)
+            page.click("dialog.tour-dialog button:has-text('Close')")
             assert page.evaluate("document.getElementById('conn').offsetWidth < 200"), "Online pill must stay compact"
             page.set_viewport_size({"width": 360, "height": 780})
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), "ASHA Home must not overflow 360px mobile"
@@ -117,6 +120,9 @@ def main():
             page.wait_for_selector("text=High risk")
             page.wait_for_selector("text=Call 108")
             page.wait_for_selector("text=Sent to the PHC")
+            page.click("button.btn-slip")
+            page.wait_for_selector("dialog.print-slip svg", timeout=5000)
+            page.click("dialog.print-slip button:has-text('Close')")
 
             # Enable 4-digit Lock PIN, verify raw IndexedDB is AES-GCM encrypted, lock and unlock
             page.click("button:has-text('Back to home')")
@@ -215,6 +221,10 @@ def main():
             opage.wait_for_selector("text=Review queue")
             opage.wait_for_selector("text=● Live", timeout=10000)
             opage.wait_for_selector("text=Shift Handover CSV")
+            opage.click("button.btn-duty-toggle")
+            opage.wait_for_selector("button.btn-duty-toggle:has-text('Away')", timeout=5000)
+            opage.click("button.btn-duty-toggle")
+            opage.wait_for_selector("button.btn-duty-toggle:has-text('On Duty')", timeout=5000)
             opage.wait_for_selector("text=KavyaE2E")
 
             opage.click("button.case-card:has-text('KavyaE2E')")
