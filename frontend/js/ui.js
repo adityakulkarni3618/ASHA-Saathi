@@ -604,6 +604,8 @@ export function uiIcon(kind) {
     moon: ["M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"],
     globe: ["M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z", "M2 12h20", "M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"],
     logout: ["M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4", "M16 17l5-5-5-5", "M21 12H9"],
+    menu: ["M4 7h16", "M4 12h16", "M4 17h16"],
+    chevron: ["M6 9l6 6 6-6"],
   }[kind] || [];
   for (const d of paths) {
     const p = document.createElementNS(NS, "path");
