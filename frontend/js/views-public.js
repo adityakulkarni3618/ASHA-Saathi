@@ -1,6 +1,6 @@
 import { api } from "./api.js";
 import { t, getLang } from "./i18n.js";
-import { h, clear, confirmDialog, fmtDateTime, speakBtn, scanQrDialog, canScanQr, toast, withProgress } from "./ui.js";
+import { h, clear, confirmDialog, fmtDateTime, speakBtn, scanQrDialog, canScanQr, toast, withProgress } from "./ui.js?v=33";
 
 export function statusPage(ctx) {
   const out = h("div", { class: "card status-out", "aria-live": "polite" });

@@ -3,7 +3,7 @@ import { LANGS, getLang, setLang, t, initI18n } from "./i18n.js";
 import { kvGet, kvSet, queueAll, rawReadAll, wipe } from "./db.js";
 import { initVault, hasPinEnabled, isVaultLocked, lockVault, unlockWithPin, enablePin, disablePin, resetVaultState } from "./crypto.js";
 import { bus, state, startSync, refreshCounts, refreshFromServer, syncNow } from "./sync.js";
-import { h, clear, confirmDialog, toast, initTabGlide, skeletonPage, withProgress, playBiometricSequence, uiIcon, ashaHeroVector } from "./ui.js";
+import { h, clear, confirmDialog, toast, initTabGlide, skeletonPage, withProgress, playBiometricSequence, uiIcon, ashaHeroVector } from "./ui.js?v=33";
 import * as A from "./views-asha.js";
 import * as O from "./views-officer.js";
 import { statusPage } from "./views-public.js";
