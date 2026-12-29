@@ -31,8 +31,18 @@ def seed(db) -> dict:
     if db.execute(select(User)).first():
         return {"seeded": False}
     rng = random.Random(7)
-    phc = PHC(name="Demo PHC (synthetic)", block="Demo Block", district="Demo District",
-              coordinator_name="Block Coordinator", coordinator_phone_enc=encrypt("9000000099"))
+    phc = PHC(
+        name="Demo PHC (synthetic)",
+        block="Demo Block",
+        district="Demo District",
+        coordinator_name="Block Coordinator",
+        coordinator_phone_enc=encrypt("9000000099"),
+        phc_phone="104",
+        fru_name="District Hospital (Demo FRU)",
+        fru_phone="102",
+        working_hours="24x7 Labor Room · OPD 09:00–17:00",
+        blood_bank=True,
+    )
     db.add(phc)
     db.flush()
     villages = [Village(name=n, phc_id=phc.id) for n in ("Vadgaon", "Shivapur", "Nimgaon")]

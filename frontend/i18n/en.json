@@ -293,5 +293,16 @@
   "low_data_on": "Save data & animations off",
   "low_data_off": "Standard animations",
   "bio_remove_btn": "Remove passkey",
-  "bio_removed_ok": "Device passkey removed"
+  "bio_removed_ok": "Device passkey removed",
+  "due_week_title": "Due Today & This Week",
+  "due_today": "Due today",
+  "due_in_d": "In {n}d",
+  "start_visit_short": "Visit",
+  "milestone_pnc": "HBNC Day {n}",
+  "milestone_anc": "{n}w ANC check",
+  "facility_directory": "PHC & Emergency Directory",
+  "call_phc": "Call PHC",
+  "call_fru": "Call FRU ({name})",
+  "blood_bank_yes": "24x7 Blood Bank",
+  "sync_conflict_hint": "Some records failed to sync (possibly withdrawn or changed on another device). Refresh from PHC to align, then retry or remove."
 }

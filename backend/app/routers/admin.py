@@ -20,6 +20,7 @@ from ..models import PHC, AuditLog, InviteCode, Referral, SmsMessage, User, Vill
 from ..schemas import InviteCreateIn, IvrInboundIn, PhcCreateIn, PhcPatchIn, SmsInboundIn, UserCreateIn, UserPatchIn, VillageCreateIn
 from ..security import encrypt, hash_password, mask_phone, new_code, normalize_code, normalize_phone, subject_hash
 from . import ivr as ivr_router
+from . import officer as officer_router
 from . import sms as sms_router
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -37,6 +38,12 @@ def _phc_view(p: PHC) -> dict:
     return {
         "id": p.id, "name": p.name, "block": p.block, "district": p.district,
         "coordinator_name": p.coordinator_name, "has_coordinator_phone": bool(p.coordinator_phone_enc),
+        "sla_minutes": p.sla_minutes,
+        "phc_phone": p.phc_phone or "",
+        "fru_name": p.fru_name or "",
+        "fru_phone": p.fru_phone or "",
+        "working_hours": p.working_hours or "",
+        "blood_bank": bool(p.blood_bank),
     }
 
 
@@ -95,6 +102,12 @@ def create_phc(body: PhcCreateIn, user: User = Depends(require("admin")), db: Se
         district=body.district.strip(),
         coordinator_name=body.coordinator_name.strip(),
         coordinator_phone_enc=encrypt(phone),
+        sla_minutes=body.sla_minutes,
+        phc_phone=body.phc_phone.strip(),
+        fru_name=body.fru_name.strip(),
+        fru_phone=body.fru_phone.strip(),
+        working_hours=body.working_hours.strip(),
+        blood_bank=bool(body.blood_bank),
     )
     db.add(p)
     db.flush()
@@ -119,6 +132,18 @@ def patch_phc(phc_id: int, body: PhcPatchIn, user: User = Depends(require("admin
     if body.coordinator_phone is not None:
         phone = normalize_phone(body.coordinator_phone)
         p.coordinator_phone_enc = encrypt(phone)
+    if body.sla_minutes is not None:
+        p.sla_minutes = body.sla_minutes
+    if body.phc_phone is not None:
+        p.phc_phone = body.phc_phone.strip()
+    if body.fru_name is not None:
+        p.fru_name = body.fru_name.strip()
+    if body.fru_phone is not None:
+        p.fru_phone = body.fru_phone.strip()
+    if body.working_hours is not None:
+        p.working_hours = body.working_hours.strip()
+    if body.blood_bank is not None:
+        p.blood_bank = bool(body.blood_bank)
     audit.log(db, user, "phc_updated", "phc", str(p.id), {})
     db.commit()
     return _phc_view(p)
@@ -304,6 +329,23 @@ def export_audit_csv(user: User = Depends(require("officer", "admin")), db: Sess
         iter([buf.getvalue()]),
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": 'attachment; filename="asha-saathi-audit.csv"'},
+    )
+
+
+@router.get("/export/weekly-summary.json")
+def export_weekly_summary(user: User = Depends(require("officer", "admin")), db: Session = Depends(get_db)):
+    """De-identified weekly district/PHC KPI digest for supervisor review."""
+    payload = {
+        "generated_at": iso(utcnow()),
+        "scope": "all_phcs" if user.role == "admin" else f"phc:{user.phc_id}",
+        "summary": officer_router.stats(user=user, db=db),
+        "timeseries_7d": officer_router.stats_timeseries(days=7, user=user, db=db),
+        "by_phc": officer_router.stats_by_phc(user=user, db=db),
+    }
+    return StreamingResponse(
+        iter([json.dumps(payload, indent=2)]),
+        media_type="application/json; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="asha-saathi-weekly-summary.json"'},
     )
 
 

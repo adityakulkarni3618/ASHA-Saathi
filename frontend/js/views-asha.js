@@ -11,7 +11,31 @@ const rank = (w) => (w.last_level === "high" ? 0 : w.last_uncertain ? 1 : w.last
 const statusLabel = (w) => (w.local && w.status === "Registered" ? t("st_local") : t("st_" + w.status));
 const needsAttention = (w) => w.last_level === "high" || w.last_level === "watch" || w.last_uncertain;
 const isDue = (w) => w.next_visit_due && new Date(w.next_visit_due).getTime() <= Date.now();
+const isDueWithinDays = (w, days = 7) => w.next_visit_due && new Date(w.next_visit_due).getTime() <= Date.now() + days * 86400000;
 const overdueDays = (w) => (isDue(w) ? Math.max(1, Math.floor((Date.now() - new Date(w.next_visit_due).getTime()) / 86400000)) : 0);
+const daysUntilDue = (w) => (w.next_visit_due ? Math.ceil((new Date(w.next_visit_due).getTime() - Date.now()) / 86400000) : null);
+
+function milestoneBadge(w) {
+  if (w.delivery_date) {
+    const pncDay = Math.max(0, Math.min(42, Math.floor((Date.now() - new Date(w.delivery_date).getTime()) / 86400000)));
+    return t("milestone_pnc", { n: pncDay });
+  }
+  const wk = w.visits?.[0]?.weeks;
+  return wk != null ? t("milestone_anc", { n: wk }) : null;
+}
+
+function facilityDirectoryCard(phc) {
+  if (!phc || (!phc.phc_phone && !phc.fru_phone && !phc.working_hours)) return null;
+  return h("div", { class: "card facility-card" },
+    h("div", { class: "facility-head" },
+      h("strong", null, t("facility_directory")),
+      phc.blood_bank ? h("span", { class: "chip ok" }, t("blood_bank_yes")) : null),
+    phc.working_hours ? h("p", { class: "muted small", style: "margin:.15rem 0 .45rem" }, `${phc.name || "PHC"} · ${phc.working_hours}`) : null,
+    h("div", { class: "row", style: "margin:0" },
+      phc.phc_phone ? h("a", { class: "btn btn-secondary", href: `tel:${phc.phc_phone}` }, "📞 " + t("call_phc")) : null,
+      phc.fru_phone ? h("a", { class: "btn btn-secondary", href: `tel:${phc.fru_phone}` }, "🏥 " + t("call_fru", { name: phc.fru_name || "FRU" })) : null,
+      h("a", { class: "btn btn-danger", href: "tel:108" }, t("call_108"))));
+}
 
 function womanCard(w, ctx) {
   const open = () => ctx.go("/woman/" + w.code);
@@ -28,7 +52,9 @@ function womanCard(w, ctx) {
 
 // ------------------------------------------------------------------------------------------ home
 export async function home(ctx) {
-  const women = (await womenAll()).sort((a, b) => rank(a) - rank(b) || a.display_name.localeCompare(b.display_name));
+  const [womenRaw, cachedPhc] = await Promise.all([womenAll(), kvGet("phcInfo").catch(() => null)]);
+  const women = womenRaw.sort((a, b) => rank(a) - rank(b) || a.display_name.localeCompare(b.display_name));
+  const phcInfo = cachedPhc || ctx.user?.phc || null;
   const toEscort = women.filter((w) => {
     const ref = w.visits?.[0]?.referral;
     return ref && ref.status === "approved" && (!ref.outcome || ref.outcome === "awaiting_arrival");
@@ -38,6 +64,10 @@ export async function home(ctx) {
     .sort((a, b) => new Date(b.visits[0].referral.decided_at) - new Date(a.visits[0].referral.decided_at))
     .slice(0, 4);
   const attention = women.filter(needsAttention);
+  const planner = women
+    .filter((w) => isDueWithinDays(w, 7))
+    .sort((a, b) => new Date(a.next_visit_due).getTime() - new Date(b.next_visit_due).getTime())
+    .slice(0, 5);
   const due = women.filter((w) => isDue(w) && !needsAttention(w));
   const totalDue = women.filter(isDue).length;
   return h("section", { class: "page" },
@@ -51,6 +81,22 @@ export async function home(ctx) {
     h("div", { class: "actions" },
       h("button", { class: "btn btn-primary btn-xl", onclick: () => ctx.go("/visit") }, t("new_visit")),
       h("button", { class: "btn btn-secondary btn-xl", onclick: () => ctx.go("/register") }, t("register_woman"))),
+    planner.length ? [
+      h("h2", null, t("due_week_title")),
+      h("div", { class: "stack" }, planner.map((w) => {
+        const od = overdueDays(w);
+        const du = daysUntilDue(w);
+        const badge = od > 0 ? t("overdue_d", { n: od }) : du <= 0 ? t("due_today") : t("due_in_d", { n: du });
+        const ms = milestoneBadge(w);
+        return h("div", { class: "card planner-row" },
+          h("div", { class: "woman-main" },
+            h("strong", null, w.display_name),
+            h("span", { class: "muted small" }, [ms, w.village].filter(Boolean).join(" · ") || prettyCode(w.code))),
+          h("div", { class: "woman-side" },
+            h("span", { class: "chip" + (od > 0 ? " chip-due" : "") }, badge),
+            h("button", { type: "button", class: "btn btn-secondary", style: "min-height:40px;padding:.3rem .85rem", onclick: () => ctx.go("/visit/" + w.code) }, t("start_visit_short"))));
+      })),
+    ] : null,
     toEscort.length ? [h("h2", null, t("help_escort")), h("div", { class: "stack" }, toEscort.map((w) => womanCard(w, ctx)))] : null,
     h("h2", null, t("needs_attention")),
     attention.length ? h("div", { class: "stack" }, attention.map((w) => womanCard(w, ctx))) : h("p", { class: "empty" }, t("none_attention")),
@@ -61,6 +107,7 @@ export async function home(ctx) {
         h("span", { class: "chip" }, t(ref.status)));
     }))] : null,
     due.length ? [h("h2", null, t("due_revisits")), h("div", { class: "stack" }, due.map((w) => womanCard(w, ctx)))] : null,
+    facilityDirectoryCard(phcInfo),
     h("p", { class: "muted small" }, t("women_count", { n: women.length })),
     h("button", { type: "button", class: "btn btn-secondary btn-xl", onclick: () => ctx.go("/status") }, t("check_status_link")));
 }
@@ -471,7 +518,8 @@ export async function visitForm(ctx, preset) {
 export async function result(ctx) {
   const r = ctx.lastResult;
   if (!r) { ctx.go("/"); return h("div"); }
-  const w = await womanGet(r.code);
+  const [w, cachedPhc] = await Promise.all([womanGet(r.code), kvGet("phcInfo").catch(() => null)]);
+  const phcInfo = cachedPhc || ctx.user?.phc || null;
   const item = (await queueAll()).find((i) => i.id === r.id);
   const v = w?.visits.find((x) => x.client_uuid === r.id);
   const risk = v?.risk || r.risk; // server's answer replaces the phone's provisional one once synced
@@ -488,6 +536,7 @@ export async function result(ctx) {
         fetch("/api/events/108", { method: "POST", keepalive: true, headers: { "Content-Type": "application/json", Authorization: "Bearer " + s.token }, body: JSON.stringify({ woman_code: r.code, visit_uuid: r.id }) }).catch(() => {});
       }
     } }, t("call_108")) : null,
+    risk.level === "high" ? facilityDirectoryCard(phcInfo) : null,
     h("h2", null, t("why")), reasonList(risk.reasons),
     risk.needs_officer ? h("p", { class: "note" }, t("officer_review_note")) : null,
     h("p", { class: "note" }, carePulse(sent ? t("saved_sent") : t("saved_queued"))),
@@ -500,12 +549,16 @@ export async function result(ctx) {
 // ------------------------------------------------------------------------------------- sync page
 export async function syncPage(ctx) {
   const q = await queueAll();
+  const hasFailed = q.some((i) => i.status === "failed");
   const describe = (i) => (i.op.op === "create_woman" ? `${t("register_woman")}: ${i.op.display_name}` : i.op.op === "create_visit" ? `${t("new_visit")}: ${prettyCode(i.op.woman_code)}` : i.op.op === "record_delivery" ? `${t("rec_delivery")}: ${prettyCode(i.op.woman_code)}` : `${t("withdraw")}: ${prettyCode(i.op.woman_code)}`);
   return h("section", { class: "page" },
     h("button", { type: "button", class: "btn btn-quiet", onclick: () => ctx.go("/") }, "‹ " + t("back")),
     h("h1", null, t("sync_title")),
     h("p", { class: state.online ? "ok" : "muted" }, state.online ? t("online") : t("offline")),
     h("p", { class: "muted" }, state.lastSync ? t("last_sync", { t: fmtAgo(state.lastSync) }) : t("last_sync_never")),
+    hasFailed ? h("div", { class: "note" },
+      h("p", { style: "margin:0 0 .5rem" }, t("sync_conflict_hint")),
+      state.online ? h("button", { type: "button", class: "btn btn-secondary", onclick: (e) => withProgress(e.currentTarget, async () => { await refreshFromServer(); ctx.render(); }) }, t("refresh_status")) : null) : null,
     h("div", { class: "row" },
       h("button", { class: "btn btn-primary", disabled: !state.online, onclick: (e) => withProgress(e.currentTarget, async () => { await syncNow(); ctx.render(); }) }, t("sync_now")),
       q.length ? h("button", { class: "btn btn-quiet", onclick: () => {

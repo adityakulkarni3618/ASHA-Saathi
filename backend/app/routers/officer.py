@@ -77,6 +77,7 @@ def referrals(
     status: str = "pending",
     limit: int = Query(default=200, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
+    cursor_id: int | None = Query(default=None, ge=1),
     user: User = Depends(require("officer", "admin")),
     db: Session = Depends(get_db),
 ):
@@ -90,7 +91,11 @@ def referrals(
     )
     if status != "all":
         q = q.where(Referral.status == status)
-    rows = db.execute(q.order_by(Referral.due_at).offset(offset).limit(limit)).scalars().unique().all()
+    if cursor_id is not None:
+        q = q.where(Referral.id > cursor_id)
+        rows = db.execute(q.order_by(Referral.id).limit(limit)).scalars().unique().all()
+    else:
+        rows = db.execute(q.order_by(Referral.due_at).offset(offset).limit(limit)).scalars().unique().all()
     cases = [services.case_view(r) for r in rows]
     if status == "pending":  # critical first, then least time left
         cases.sort(key=lambda c: (not c["visit"]["risk"]["critical"], c["minutes_left"]))
@@ -263,10 +268,61 @@ def stats_by_phc(user: User = Depends(require("officer", "admin")), db: Session 
     return rows
 
 
+@router.get("/stats/timeseries")
+def stats_timeseries(
+    days: int = Query(default=7, ge=3, le=30),
+    user: User = Depends(require("officer", "admin")),
+    db: Session = Depends(get_db),
+):
+    """Daily risk-mix and SLA compliance trend over the last N days."""
+    from datetime import timedelta
+
+    now = utcnow()
+    today = now.date()
+    start_day = today - timedelta(days=days - 1)
+    start_dt = now.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=days - 1)
+
+    buckets: dict[str, dict] = {
+        (start_day + timedelta(days=i)).isoformat(): {
+            "date": (start_day + timedelta(days=i)).isoformat(),
+            "low": 0,
+            "watch": 0,
+            "high": 0,
+            "total": 0,
+            "decided": 0,
+            "sla_met": 0,
+        }
+        for i in range(days)
+    }
+
+    vq = select(Visit.visit_date, Visit.risk_level).join(Woman, Woman.id == Visit.woman_id).where(Visit.visit_date >= start_dt)
+    if user.role != "admin":
+        vq = vq.where(Woman.phc_id == user.phc_id)
+    for dt, lvl in db.execute(vq).all():
+        key = dt.date().isoformat()
+        if key in buckets:
+            buckets[key]["total"] += 1
+            if lvl in ("low", "watch", "high"):
+                buckets[key][lvl] += 1
+
+    rq = _scope(select(Referral.decided_at, Referral.due_at), Referral, user).where(
+        Referral.decided_at.is_not(None), Referral.decided_at >= start_dt
+    )
+    for d_at, due_at in db.execute(rq).all():
+        key = d_at.date().isoformat()
+        if key in buckets:
+            buckets[key]["decided"] += 1
+            if due_at is not None and d_at <= due_at:
+                buckets[key]["sla_met"] += 1
+
+    return [buckets[k] for k in sorted(buckets)]
+
+
 @router.get("/audit")
 def audit_list(
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
+    cursor_id: int | None = Query(default=None, ge=1),
     action: str | None = None,
     actor_role: str | None = None,
     user: User = Depends(require("officer", "admin")),
@@ -277,7 +333,11 @@ def audit_list(
         q = q.where(AuditLog.action == action.strip())
     if actor_role:
         q = q.where(AuditLog.actor_role == actor_role.strip())
-    rows = db.execute(q.order_by(AuditLog.id.desc()).offset(offset).limit(limit)).scalars().all()
+    if cursor_id is not None:
+        q = q.where(AuditLog.id < cursor_id)
+        rows = db.execute(q.order_by(AuditLog.id.desc()).limit(limit)).scalars().all()
+    else:
+        rows = db.execute(q.order_by(AuditLog.id.desc()).offset(offset).limit(limit)).scalars().all()
     return [{"id": e.id, "ts": iso(e.ts), "actor_role": e.actor_role, "actor_id": e.actor_id, "action": e.action,
              "entity": e.entity, "ref": e.entity_ref, "details": e.details, "hash": e.hash[:12]} for e in rows]
 
@@ -291,10 +351,16 @@ def audit_verify(user: User = Depends(require("officer", "admin")), db: Session 
 def outbox(
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
+    cursor_id: int | None = Query(default=None, ge=1),
     user: User = Depends(require("admin")),
     db: Session = Depends(get_db),
 ):
-    rows = db.execute(select(SmsMessage).order_by(SmsMessage.id.desc()).offset(offset).limit(limit)).scalars().all()
+    q = select(SmsMessage)
+    if cursor_id is not None:
+        q = q.where(SmsMessage.id < cursor_id)
+        rows = db.execute(q.order_by(SmsMessage.id.desc()).limit(limit)).scalars().all()
+    else:
+        rows = db.execute(q.order_by(SmsMessage.id.desc()).offset(offset).limit(limit)).scalars().all()
     return [{"id": m.id, "to": m.to_masked, "purpose": m.purpose, "body": m.body, "status": m.status,
              "attempts": m.attempts, "provider_ref": m.provider_ref, "last_error": m.last_error, "at": iso(m.created_at)} for m in rows]
 

@@ -132,6 +132,12 @@ class PhcCreateIn(BaseModel):
     district: str = Field(default="", max_length=80)
     coordinator_name: str = Field(default="", max_length=120)
     coordinator_phone: str | None = Field(default=None, max_length=20)
+    sla_minutes: int | None = Field(default=None, ge=5, le=240)
+    phc_phone: str = Field(default="", max_length=24)
+    fru_name: str = Field(default="", max_length=120)
+    fru_phone: str = Field(default="", max_length=24)
+    working_hours: str = Field(default="24x7 Labor Room · OPD 09:00–17:00", max_length=120)
+    blood_bank: bool = False
 
 
 class PhcPatchIn(BaseModel):
@@ -140,6 +146,12 @@ class PhcPatchIn(BaseModel):
     district: str | None = Field(default=None, max_length=80)
     coordinator_name: str | None = Field(default=None, max_length=120)
     coordinator_phone: str | None = Field(default=None, max_length=20)
+    sla_minutes: int | None = Field(default=None, ge=5, le=240)
+    phc_phone: str | None = Field(default=None, max_length=24)
+    fru_name: str | None = Field(default=None, max_length=120)
+    fru_phone: str | None = Field(default=None, max_length=24)
+    working_hours: str | None = Field(default=None, max_length=120)
+    blood_bank: bool | None = None
 
 
 class IvrInboundIn(BaseModel):
