@@ -5,6 +5,7 @@ import { state, registerWoman, recordVisit, recordDelivery, withdrawWoman, syncN
 import { h, field, riskTile, riskDot, reasonList, toast, confirmDialog, fmtDate, fmtAgo, codeBarcode, speakBtn, scanQrDialog, canScanQr, clear, initTabGlide, carePulse, withProgress, vitalsSparkline, uiIcon } from "./ui.js";
 import { ALL_SYMPTOMS } from "./risk.js";
 import { parseOffline } from "./nlu.js";
+import { openGuidedTour } from "./tour.js";
 
 const CRITICAL_FIRST = ["convulsions", "unconscious", "vaginal_bleeding", "heavy_postpartum_bleeding", "newborn_danger", "severe_headache", "blurred_vision", "severe_abdominal_pain", "reduced_fetal_movement", "leaking_fluid", "breathlessness", "high_fever_chills", "foul_discharge", "labour_pain", "swelling", "fever", "severe_vomiting"];
 const rank = (w) => (w.last_level === "high" ? 0 : w.last_uncertain ? 1 : w.last_level === "watch" ? 2 : 3);
@@ -30,11 +31,49 @@ function facilityDirectoryCard(phc) {
     h("div", { class: "facility-head" },
       h("strong", null, t("facility_directory")),
       phc.blood_bank ? h("span", { class: "chip ok" }, t("blood_bank_yes")) : null),
+    phc.duty_status === "away_fru" ? h("p", { class: "error small", style: "margin:.15rem 0 .3rem" }, phc.duty_note || t("duty_away_banner")) : null,
     phc.working_hours ? h("p", { class: "muted small", style: "margin:.15rem 0 .45rem" }, `${phc.name || "PHC"} · ${phc.working_hours}`) : null,
     h("div", { class: "row", style: "margin:0" },
       phc.phc_phone ? h("a", { class: "btn btn-secondary", href: `tel:${phc.phc_phone}` }, "📞 " + t("call_phc")) : null,
       phc.fru_phone ? h("a", { class: "btn btn-secondary", href: `tel:${phc.fru_phone}` }, "🏥 " + t("call_fru", { name: phc.fru_name || "FRU" })) : null,
       h("a", { class: "btn btn-danger", href: "tel:108" }, t("call_108"))));
+}
+
+function openReferralSlipDialog({ woman, visit, referral, phc }) {
+  const rk = visit?.risk;
+  const key = rk ? (rk.uncertain && rk.level === "low" ? "uncertain" : rk.level) : null;
+  const summaryLines = [
+    `${t("slip_title")} · ASHA Saathi`,
+    `${woman.display_name} (${woman.age}y) · ${t("code")}: ${prettyCode(woman.code)}`,
+    rk ? `${t("lvl_" + key)} · ${t("adv_" + rk.advice)}` : "",
+    referral?.external_ref ? t("referral_pass", { ref: referral.external_ref }) : "",
+    referral?.decision_note ? `PHC Note: ${referral.decision_note}` : "",
+    phc?.name ? `PHC: ${phc.name}${phc.phc_phone ? " (" + phc.phc_phone + ")" : ""}` : "",
+    phc?.fru_name ? `FRU: ${phc.fru_name}${phc.fru_phone ? " (" + phc.fru_phone + ")" : ""}` : "",
+  ].filter(Boolean).join("\n");
+
+  const dlg = h("dialog", { class: "dialog print-slip" },
+    h("h2", null, t("slip_title")),
+    h("p", { style: "margin:.15rem 0;font-weight:700" }, `${woman.display_name} · ${t("yrs", { n: woman.age })}`),
+    h("p", { class: "muted small", style: "margin:.1rem 0 .6rem" }, [woman.village, prettyCode(woman.code)].filter(Boolean).join(" · ")),
+    h("div", { style: "display:flex;justify-content:center;margin:.4rem 0" }, codeBarcode(woman.code)),
+    rk ? riskTile(rk) : null,
+    rk ? h("p", { class: "advice", style: "margin:.4rem 0" }, t("adv_" + rk.advice)) : null,
+    referral?.external_ref ? h("p", { class: "chip" }, t("referral_pass", { ref: referral.external_ref })) : null,
+    referral?.decision_note ? h("p", { class: "note" }, referral.decision_note) : null,
+    phc?.fru_name || phc?.phc_phone ? h("p", { class: "muted small" }, [phc.name ? `PHC ${phc.name} (${phc.phc_phone || "104"})` : null, phc.fru_name ? `FRU ${phc.fru_name} (${phc.fru_phone || "102"})` : null].filter(Boolean).join(" · ")) : null,
+    h("div", { class: "row no-print", style: "margin-top:.75rem" },
+      h("button", { type: "button", class: "btn btn-primary", onclick: async () => {
+        if (navigator.share) {
+          try { await navigator.share({ title: t("slip_title"), text: summaryLines }); return; } catch {}
+        }
+        try { await navigator.clipboard?.writeText(summaryLines); toast(t("slip_copied"), "ok"); } catch {}
+      } }, "📤 " + t("slip_share")),
+      h("button", { type: "button", class: "btn btn-secondary", onclick: () => window.print() }, t("print_card")),
+      h("button", { type: "button", class: "btn btn-quiet", onclick: () => dlg.close() }, t("close"))));
+  dlg.addEventListener("close", () => dlg.remove());
+  document.body.append(dlg);
+  dlg.showModal();
 }
 
 function womanCard(w, ctx) {
@@ -73,7 +112,9 @@ export async function home(ctx) {
   return h("section", { class: "page" },
     h("div", { class: "row", style: "justify-content:space-between;align-items:center" },
       h("h1", null, t("hello", { name: ctx.user.full_name })),
-      state.online ? h("button", { type: "button", class: "btn btn-quiet btn-refresh-pill", onclick: (e) => withProgress(e.currentTarget, async () => { await refreshFromServer(); ctx.render(); }) }, uiIcon("refresh"), t("refresh_status")) : null),
+      h("div", { class: "row", style: "margin:0" },
+        h("button", { type: "button", class: "btn btn-quiet btn-tour", onclick: () => openGuidedTour() }, "🎓 " + t("tour_btn")),
+        state.online ? h("button", { type: "button", class: "btn btn-quiet btn-refresh-pill", onclick: (e) => withProgress(e.currentTarget, async () => { await refreshFromServer(); ctx.render(); }) }, uiIcon("refresh"), t("refresh_status")) : null)),
     h("div", { class: "mini-stats" },
       h("button", { type: "button", class: "mini-stat mini-stat-btn", onclick: () => ctx.go("/women") }, h("strong", null, women.length), h("span", null, t("stat_total"))),
       h("button", { type: "button", class: "mini-stat mini-stat-btn", onclick: () => ctx.go("/women?filter=attention") }, h("strong", { class: attention.length ? "error" : "" }, attention.length), h("span", null, t("stat_attention"))),
@@ -188,6 +229,10 @@ export async function womanDetail(ctx, code) {
     }) }, t("mark_arrived")) : null,
     h("div", { class: "row no-print" },
       h("button", { class: "btn btn-primary btn-xl", onclick: () => ctx.go("/visit/" + w.code) }, t("new_visit")),
+      last ? h("button", { type: "button", class: "btn btn-secondary btn-slip", onclick: async () => {
+        const cachedPhc = (await kvGet("phcInfo").catch(() => null)) || ctx.user?.phc || null;
+        openReferralSlipDialog({ woman: w, visit: last, referral: ref, phc: cachedPhc });
+      } }, "📄 " + t("slip_btn")) : null,
       !w.delivery_date ? h("button", { class: "btn btn-secondary", onclick: () => {
         const dIn = h("input", { class: "input", type: "date", value: new Date().toISOString().slice(0, 10), max: new Date().toISOString().slice(0, 10), "aria-label": t("delivery_date") });
         const oSel = h("select", { class: "input", "aria-label": t("delivery_outcome") },
@@ -543,6 +588,7 @@ export async function result(ctx) {
     !sent ? h("p", { class: "muted small" }, t("provisional")) : null,
     h("div", { class: "row no-print" },
       h("button", { class: "btn btn-primary btn-xl", onclick: () => ctx.go("/") }, t("next_visit")),
+      w && (risk.needs_officer || risk.level === "high") ? h("button", { type: "button", class: "btn btn-secondary btn-slip", onclick: () => openReferralSlipDialog({ woman: w, visit: v || { risk }, referral: v?.referral || null, phc: phcInfo }) }, "📄 " + t("slip_btn")) : null,
       h("button", { class: "btn btn-quiet", onclick: () => window.print() }, t("print_card"))));
 }
 

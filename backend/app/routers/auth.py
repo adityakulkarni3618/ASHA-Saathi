@@ -37,6 +37,9 @@ def user_view(u: User, db: Session) -> dict:
             "fru_phone": phc.fru_phone or "",
             "working_hours": phc.working_hours or "",
             "blood_bank": bool(phc.blood_bank),
+            "duty_status": phc.duty_status or "on_duty",
+            "duty_note": phc.duty_note or "",
+            "custom_advice": list(phc.custom_advice or []),
         },
     }
 

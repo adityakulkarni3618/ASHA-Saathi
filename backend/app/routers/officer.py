@@ -12,7 +12,7 @@ from ..config import get_settings
 from ..db import SessionLocal, get_db, iso, utcnow
 from ..deps import require
 from ..models import PHC, AuditLog, ConsentRecord, Referral, SmsMessage, User, Visit, Woman
-from ..schemas import DecisionIn, OutcomeIn
+from ..schemas import DecisionIn, OutcomeIn, PhcDutyIn
 from ..services import OpError
 
 router = APIRouter(prefix="/api", tags=["officer"])
@@ -70,6 +70,50 @@ async def referrals_stream(
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+@router.get("/phc/duty")
+def get_phc_duty(
+    phc_id: int | None = Query(default=None),
+    user: User = Depends(require("officer", "admin")),
+    db: Session = Depends(get_db),
+):
+    target_id = phc_id if (user.role == "admin" and phc_id) else (user.phc_id or 1)
+    p = db.get(PHC, target_id)
+    if p is None:
+        raise HTTPException(404, "PHC not found")
+    return {
+        "phc_id": p.id,
+        "name": p.name,
+        "duty_status": p.duty_status or "on_duty",
+        "duty_note": p.duty_note or "",
+        "custom_advice": list(p.custom_advice or []),
+    }
+
+
+@router.patch("/phc/duty")
+def set_phc_duty(
+    body: PhcDutyIn,
+    user: User = Depends(require("officer", "admin")),
+    db: Session = Depends(get_db),
+):
+    """Toggle Medical Officer On-Duty / Away-FRU handover status."""
+    target_id = body.phc_id if (user.role == "admin" and body.phc_id) else (user.phc_id or 1)
+    p = db.get(PHC, target_id)
+    if p is None:
+        raise HTTPException(404, "PHC not found")
+    p.duty_status = body.duty_status
+    p.duty_note = body.duty_note.strip()
+    audit.log(db, user, "phc_duty_changed", "phc", str(p.id), {"duty_status": p.duty_status})
+    events.queue_notify(db, p.id)
+    db.commit()
+    return {
+        "phc_id": p.id,
+        "name": p.name,
+        "duty_status": p.duty_status,
+        "duty_note": p.duty_note,
+        "custom_advice": list(p.custom_advice or []),
+    }
 
 
 @router.get("/referrals")

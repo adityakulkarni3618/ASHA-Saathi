@@ -151,8 +151,15 @@ async function downloadCsv(path, filename) {
   }
 }
 
-function caseDetail(c, refresh) {
+function caseDetail(c, refresh, customPresets = []) {
   const v = c.visit, risk = v.risk;
+  const presets = [
+    ...customPresets.filter(Boolean),
+    "Come to PHC today with MCP card.",
+    "Repeat BP after 2 hrs rest.",
+    "Start IFA & recheck Hb in 7 days.",
+    "Refer directly to FRU / District Hospital.",
+  ];
   const note = h("textarea", { class: "input", rows: 3, maxlength: 500, placeholder: "Note (required if you do not refer)", "aria-label": "Decision note" });
   const err = h("p", { class: "error", role: "alert" });
   const decide = async (decision) => {
@@ -206,7 +213,7 @@ function caseDetail(c, refresh) {
     c.status === "pending"
       ? h("section", { class: "decision" }, h("h3", null, "Your decision"),
           h("div", { class: "chips", style: "margin-bottom:.5rem" },
-            ["Come to PHC today with MCP card.", "Repeat BP after 2 hrs rest.", "Start IFA & recheck Hb in 7 days.", "Refer directly to FRU / District Hospital."].map((preset) =>
+            presets.map((preset) =>
               h("button", { type: "button", class: "chip-toggle", onclick: () => { note.value = preset; } }, preset))),
           note, err,
           h("div", { class: "row" }, h("button", { class: "btn btn-primary", onclick: () => decide("approve") }, "Approve referral"), h("button", { class: "btn btn-secondary", onclick: () => decide("reject") }, "Do not refer")),
@@ -220,7 +227,7 @@ function caseDetail(c, refresh) {
 export async function queue(ctx, status = "pending") {
   const root = h("section", { class: "page wide" });
   const list = h("div", { class: "stack" }), detail = h("div", { class: "detail" });
-  let cases = [], sel = null, filter = "all", query = "";
+  let cases = [], sel = null, filter = "all", query = "", dutyInfo = null;
 
   const filtered = () => cases.filter((c) => {
     if (filter === "critical" && !c.visit.risk.critical) return false;
@@ -242,9 +249,16 @@ export async function queue(ctx, status = "pending") {
         c.status === "approved" && c.outcome ? h("span", { class: "chip" }, OUTCOME_LABELS[c.outcome] || c.outcome) : null),
       h("span", { class: "case-side" }, riskTile(c.visit.risk), slaBadge(c)))));
   };
-  const show = () => { clear(detail); const c = cases.find((x) => x.id === sel); if (c) detail.append(caseDetail(c, load)); else detail.append(h("p", { class: "empty" }, "Select a case to review.")); };
+  const show = () => { clear(detail); const c = cases.find((x) => x.id === sel); if (c) detail.append(caseDetail(c, load, dutyInfo?.custom_advice || [])); else detail.append(h("p", { class: "empty" }, "Select a case to review.")); };
   async function load() {
-    try { cases = await api("/api/referrals?status=" + status); } catch (e) { toast(e.message, "err"); return; }
+    try {
+      const [rows, duty] = await Promise.all([
+        api("/api/referrals?status=" + status),
+        api("/api/phc/duty").catch(() => null),
+      ]);
+      cases = rows;
+      if (duty) { dutyInfo = duty; syncDutyBtn(); }
+    } catch (e) { toast(e.message, "err"); return; }
     const vis = filtered();
     if (!vis.some((c) => c.id === sel)) sel = vis[0]?.id ?? null;
     draw(); show();
@@ -293,6 +307,25 @@ export async function queue(ctx, status = "pending") {
   }, notifyEnabled() ? "🚨 Alerts: On" : "🔕 Alerts: Off") : null;
 
   const handoverBtn = status !== "rejected" ? h("button", { class: "btn btn-secondary", onclick: () => downloadCsv("/api/admin/export/handover.csv", "asha-saathi-shift-handover.csv") }, "Shift Handover CSV") : null;
+  const dutyBtn = status === "pending" ? h("button", {
+    type: "button",
+    class: "btn btn-quiet btn-duty-toggle",
+    onclick: () => withProgress(dutyBtn, async () => {
+      const next = dutyInfo?.duty_status === "away_fru" ? "on_duty" : "away_fru";
+      const note = next === "away_fru" ? "Doctor away — escalating urgent cases to FRU / coordinator" : "";
+      try {
+        dutyInfo = await api("/api/phc/duty", { method: "PATCH", body: { duty_status: next, duty_note: note } });
+        syncDutyBtn();
+        toast(next === "away_fru" ? "Marked Away: auto-escalating new referrals" : "Marked MO On Duty", next === "away_fru" ? "err" : "ok");
+      } catch (e) { toast(e.message, "err"); }
+    }),
+  }, "🩺 MO On Duty") : null;
+  function syncDutyBtn() {
+    if (!dutyBtn || !dutyInfo) return;
+    const away = dutyInfo.duty_status === "away_fru";
+    dutyBtn.textContent = away ? "🚑 Away · FRU" : "🩺 MO On Duty";
+    dutyBtn.className = "btn btn-duty-toggle " + (away ? "btn-danger" : "btn-quiet");
+  }
 
   root.append(
     h("div", { class: "row", style: "justify-content:space-between;align-items:center" },
@@ -300,6 +333,7 @@ export async function queue(ctx, status = "pending") {
         h("h1", null, status === "pending" ? "Review queue" : status === "approved" ? "Referred" : "Reviewed, not referred"),
         liveChip),
       h("div", { class: "row", style: "margin:0" },
+        dutyBtn,
         status === "pending" ? soundBtn : null,
         notifyBtn,
         handoverBtn,
@@ -609,6 +643,7 @@ export async function adminView(ctx) {
           const cFruName = h("input", { class: "input", value: p.fru_name || "" });
           const cFruPhone = h("input", { class: "input", value: p.fru_phone || "" });
           const cHours = h("input", { class: "input", value: p.working_hours || "" });
+          const cAdvice = h("textarea", { class: "input", rows: 3, placeholder: "One quick advice template per line", value: (p.custom_advice || []).join("\n") });
           let cBlood = Boolean(p.blood_bank);
           const dlg = h("dialog", { class: "dialog" },
             h("h2", null, `Edit ${p.name}`),
@@ -619,6 +654,7 @@ export async function adminView(ctx) {
             h("label", { class: "field" }, h("span", { class: "field-label" }, "Nearest FRU / Hospital"), cFruName),
             h("label", { class: "field" }, h("span", { class: "field-label" }, "FRU phone"), cFruPhone),
             h("label", { class: "field" }, h("span", { class: "field-label" }, "Working hours"), cHours),
+            h("label", { class: "field" }, h("span", { class: "field-label" }, "Custom Quick Advice Templates (one per line)"), cAdvice),
             h("label", { class: "choice" }, h("input", { type: "checkbox", checked: cBlood, onchange: (e) => (cBlood = e.target.checked) }), "24x7 Blood Bank at FRU"),
             h("div", { class: "row" },
               h("button", { class: "btn btn-quiet", onclick: () => dlg.close() }, "Cancel"),
@@ -630,6 +666,7 @@ export async function adminView(ctx) {
                   fru_phone: cFruPhone.value,
                   working_hours: cHours.value,
                   blood_bank: cBlood,
+                  custom_advice: cAdvice.value.split("\n").map((s) => s.trim()).filter(Boolean),
                 };
                 if (cSla.value.trim()) body.sla_minutes = Number(cSla.value);
                 if (cPhone.value.trim()) body.coordinator_phone = cPhone.value.trim();

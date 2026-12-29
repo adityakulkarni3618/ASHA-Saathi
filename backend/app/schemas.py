@@ -138,6 +138,9 @@ class PhcCreateIn(BaseModel):
     fru_phone: str = Field(default="", max_length=24)
     working_hours: str = Field(default="24x7 Labor Room · OPD 09:00–17:00", max_length=120)
     blood_bank: bool = False
+    duty_status: Literal["on_duty", "away_fru"] = "on_duty"
+    duty_note: str = Field(default="", max_length=200)
+    custom_advice: list[str] = Field(default_factory=list, max_length=10)
 
 
 class PhcPatchIn(BaseModel):
@@ -152,6 +155,15 @@ class PhcPatchIn(BaseModel):
     fru_phone: str | None = Field(default=None, max_length=24)
     working_hours: str | None = Field(default=None, max_length=120)
     blood_bank: bool | None = None
+    duty_status: Literal["on_duty", "away_fru"] | None = None
+    duty_note: str | None = Field(default=None, max_length=200)
+    custom_advice: list[str] | None = Field(default=None, max_length=10)
+
+
+class PhcDutyIn(BaseModel):
+    duty_status: Literal["on_duty", "away_fru"]
+    duty_note: str = Field(default="", max_length=200)
+    phc_id: int | None = None
 
 
 class IvrInboundIn(BaseModel):

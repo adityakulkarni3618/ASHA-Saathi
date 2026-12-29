@@ -304,5 +304,20 @@
   "call_phc": "Call PHC",
   "call_fru": "Call FRU ({name})",
   "blood_bank_yes": "24x7 Blood Bank",
-  "sync_conflict_hint": "Some records failed to sync (possibly withdrawn or changed on another device). Refresh from PHC to align, then retry or remove."
+  "sync_conflict_hint": "Some records failed to sync (possibly withdrawn or changed on another device). Refresh from PHC to align, then retry or remove.",
+  "tour_btn": "Field Guide",
+  "tour_done_btn": "Got it, start work",
+  "tour_s1_t": "1. Verbal Consent First",
+  "tour_s1_b": "Before registering a woman, tap Listen Aloud and read the consent script in Marathi, Hindi, or English. Nothing saves until she agrees.",
+  "tour_s2_t": "2. Offline Voice & Quick Chips",
+  "tour_s2_b": "No internet in the village? Tap quick symptom chips or type spoken Marathi/Hindi values in the box — risk screening works 100% offline.",
+  "tour_s3_t": "3. Critical 108 & PHC Directory",
+  "tour_s3_b": "For red danger signs, tap Call 108 immediately, or call your PHC/FRU desk directly from the Home or Result helpline card.",
+  "tour_s4_t": "4. Shared-Phone Privacy & Auto-Sync",
+  "tour_s4_b": "Enable a 4-digit Lock PIN before handing over a shared phone. Queued visits encrypt automatically and send when network returns.",
+  "slip_btn": "Referral Slip / Share",
+  "slip_title": "Maternal Referral & MCP Slip",
+  "slip_share": "Share / Copy Slip",
+  "slip_copied": "Referral slip summary copied",
+  "duty_away_banner": "PHC Doctor Away: high-risk cases escalate immediately to Block Coordinator / FRU."
 }
