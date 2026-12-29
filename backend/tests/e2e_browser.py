@@ -63,7 +63,9 @@ def main():
             assert page.locator("header .btn-signout").is_visible()
             assert page.locator(".bio-card").count() == 0
 
-            # Verify Worker Profile modal opens with role badge, assigned PHC, and Low-Data toggle
+            # Verify single-row compact header + Worker Profile modal opens from ≡ menu
+            assert page.evaluate("document.querySelector('header.top').getBoundingClientRect().height <= 60"), "Header must stay single-row"
+            page.click("button.btn-menu")
             page.click("button.btn-profile")
             page.wait_for_selector("dialog .profile-role-badge")
             page.wait_for_selector("dialog >> text=@asha1")
@@ -73,19 +75,19 @@ def main():
             assert page.evaluate("document.documentElement.dataset.lowdata") == "0"
             page.click("dialog button:has-text('बंद करा'), dialog button:has-text('Close'), dialog button:has-text('बंद करें')")
 
-            # Single-button language toggle (cycles mr -> hi -> en) & theme toggle (light -> dark)
-            for _ in range(3):
-                if "English" in page.locator("button.lang-cycle").inner_text():
-                    break
-                page.click("button.lang-cycle")
+            # Language selector dropdown (EN) & icon-only theme toggle (light -> dark)
+            page.click("button.lang-cycle")
+            page.click(".hdr-menu button:has-text('English')")
             page.wait_for_selector("text=New visit")
             assert page.locator(".facility-card").count() >= 1
             page.click("button.btn-tour")
             page.wait_for_selector("dialog.tour-dialog >> text=1 / 4", timeout=5000)
             page.click("dialog.tour-dialog button:has-text('Close')")
-            assert page.evaluate("document.getElementById('conn').offsetWidth < 200"), "Online pill must stay compact"
+            assert page.evaluate("document.getElementById('conn').offsetWidth < 120"), "Online dot badge must stay ultra-compact"
             page.set_viewport_size({"width": 360, "height": 780})
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), "ASHA Home must not overflow 360px mobile"
+            assert page.evaluate("document.querySelector('header.top').getBoundingClientRect().height <= 60"), "360px header must stay single-row"
+            assert page.evaluate("document.querySelector('.brand').getBoundingClientRect().right < document.querySelector('.hdr-actions').getBoundingClientRect().left"), "360px brand must not touch header action buttons"
             assert page.evaluate("getComputedStyle(document.querySelector('.mini-stats')).gridTemplateColumns.trim().split(/\\s+/).length === 1")
             page.set_viewport_size({"width": 1280, "height": 720})
             page.click("button.mini-stat-btn:has-text('Attention')")
@@ -126,7 +128,8 @@ def main():
 
             # Enable 4-digit Lock PIN, verify raw IndexedDB is AES-GCM encrypted, lock and unlock
             page.click("button:has-text('Back to home')")
-            page.click("button:has-text('Lock PIN')")
+            page.click("button.btn-menu")
+            page.click(".hdr-menu button:has-text('Lock PIN')")
             page.locator("dialog input[type='password']").fill("1234")
             page.click("dialog button:has-text('Save')")
             page.wait_for_selector("text=Lock PIN enabled")
@@ -142,7 +145,8 @@ def main():
             })""")
             assert '"__enc":1' in raw_dump and "KavyaE2E" not in raw_dump, "IndexedDB women must be AES-GCM sealed"
 
-            page.click("button:has-text('Lock PIN')")
+            page.click("button.btn-menu")
+            page.click(".hdr-menu button:has-text('Lock PIN')")
             page.click("dialog button:has-text('Lock screen now')")
             page.wait_for_selector("text=Screen locked")
             page.locator("main input[type='password']").fill("1234")
