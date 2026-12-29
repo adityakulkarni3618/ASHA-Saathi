@@ -14,6 +14,12 @@ class PHC(Base):
     district: Mapped[str] = mapped_column(String(80), default="")
     coordinator_name: Mapped[str] = mapped_column(String(120), default="")
     coordinator_phone_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
+    sla_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    phc_phone: Mapped[str] = mapped_column(String(24), default="")
+    fru_name: Mapped[str] = mapped_column(String(120), default="")
+    fru_phone: Mapped[str] = mapped_column(String(24), default="")
+    working_hours: Mapped[str] = mapped_column(String(120), default="24x7 Labor Room · OPD 09:00–17:00")
+    blood_bank: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 class Village(Base):

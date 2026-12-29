@@ -10,10 +10,11 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from .. import audit, nlu, services
+from ..config import get_settings
 from ..db import get_db, iso, utcnow
 from ..deps import require
 from ..integrations import abdm
-from ..models import Referral, User, Village, Visit, Woman
+from ..models import PHC, Referral, User, Village, Visit, Woman
 from ..risk import ALL_SYMPTOMS, CRITICAL_SYMPTOMS, DANGER_SYMPTOMS, ENGINE_VERSION, MILD_SYMPTOMS
 from ..schemas import AmbulanceTapIn, SyncIn, VoiceParseIn
 from ..security import subject_hash
@@ -87,9 +88,19 @@ def bootstrap(
         )
     women = db.execute(q).scalars().unique().all()
     villages = db.execute(select(Village).where(Village.phc_id == user.phc_id).order_by(Village.name)).scalars().all()
+    phc = db.get(PHC, user.phc_id) if user.phc_id else None
     return {
         "women": [services.woman_view(w, with_visits=True) for w in women],
         "villages": [{"id": v.id, "name": v.name} for v in villages],
+        "phc": None if not phc else {
+            "id": phc.id, "name": phc.name, "block": phc.block, "district": phc.district,
+            "sla_minutes": phc.sla_minutes or get_settings().sla_minutes,
+            "phc_phone": phc.phc_phone or "",
+            "fru_name": phc.fru_name or "",
+            "fru_phone": phc.fru_phone or "",
+            "working_hours": phc.working_hours or "",
+            "blood_bank": bool(phc.blood_bank),
+        },
         "symptoms": ALL_SYMPTOMS,
         "server_time": iso(now),
         "incremental": since_dt is not None,

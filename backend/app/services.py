@@ -406,7 +406,9 @@ def record_visit(db: Session, actor: User, op: dict) -> tuple[Visit, bool]:
                "via": via, "engine": v.engine_version, "late_sync_min": int((now - captured).total_seconds() // 60)})
 
     if a.needs_officer:
-        ref = Referral(visit_id=v.id, woman_id=woman.id, phc_id=woman.phc_id, due_at=now + timedelta(minutes=get_settings().sla_minutes))
+        phc_row = db.get(PHC, woman.phc_id)
+        sla_minutes = (phc_row.sla_minutes if phc_row and phc_row.sla_minutes else get_settings().sla_minutes)
+        ref = Referral(visit_id=v.id, woman_id=woman.id, phc_id=woman.phc_id, due_at=now + timedelta(minutes=sla_minutes))
         db.add(ref)
         db.flush()
         events.queue_notify(db, woman.phc_id)
@@ -519,9 +521,9 @@ def escalate_overdue(db: Session) -> int:
     for ref in rows:
         w, h = ref.woman, subject_hash(ref.woman.code)
         ref.escalated_at = now
-        minutes = get_settings().sla_minutes
-        queue_sms(db, decrypt(w.asha.phone_enc), render("asha_escalated", w.asha.language, code=w.code), "asha_escalated", h)
         phc_row = db.get(PHC, ref.phc_id)
+        minutes = (phc_row.sla_minutes if phc_row and phc_row.sla_minutes else get_settings().sla_minutes)
+        queue_sms(db, decrypt(w.asha.phone_enc), render("asha_escalated", w.asha.language, code=w.code), "asha_escalated", h)
         if phc_row and phc_row.coordinator_phone_enc:
             queue_sms(db, decrypt(phc_row.coordinator_phone_enc),
                       render("coordinator_escalated", "en", code=w.code, phc=phc_row.name, minutes=minutes), "coordinator_escalated", h)

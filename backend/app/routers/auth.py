@@ -29,7 +29,15 @@ def user_view(u: User, db: Session) -> dict:
     return {
         "id": u.id, "username": u.username, "full_name": u.full_name, "role": u.role, "language": u.language,
         "phone_masked": mask_phone(phone),
-        "phc": None if not phc else {"id": phc.id, "name": phc.name, "block": phc.block, "district": phc.district},
+        "phc": None if not phc else {
+            "id": phc.id, "name": phc.name, "block": phc.block, "district": phc.district,
+            "sla_minutes": phc.sla_minutes or get_settings().sla_minutes,
+            "phc_phone": phc.phc_phone or "",
+            "fru_name": phc.fru_name or "",
+            "fru_phone": phc.fru_phone or "",
+            "working_hours": phc.working_hours or "",
+            "blood_bank": bool(phc.blood_bank),
+        },
     }
 
 
