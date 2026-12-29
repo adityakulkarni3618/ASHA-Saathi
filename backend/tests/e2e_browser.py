@@ -84,6 +84,10 @@ def main():
             page.wait_for_selector("dialog.tour-dialog >> text=1 / 4", timeout=5000)
             page.click("dialog.tour-dialog button:has-text('Close')")
             assert page.evaluate("document.getElementById('conn').offsetWidth < 120"), "Online dot badge must stay ultra-compact"
+            assert page.locator(".btn-theme svg path").count() >= 1, "Theme icon SVG paths missing"
+            assert page.locator(".lang-cycle svg path").count() == 1, "Language chevron SVG path missing"
+            assert page.locator(".btn-signout svg path").count() >= 1, "Signout icon SVG paths missing"
+            assert page.locator(".btn-menu svg path").count() == 3, "Hamburger menu three-line SVG paths missing"
             page.set_viewport_size({"width": 360, "height": 780})
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), "ASHA Home must not overflow 360px mobile"
             assert page.evaluate("document.querySelector('header.top').getBoundingClientRect().height <= 60"), "360px header must stay single-row"
@@ -300,10 +304,12 @@ def main():
 
             browser.close()
 
-        # 4. Prometheus /metrics endpoint sanity check
+        # 4. Prometheus /metrics & static module Cache-Control sanity check
         with urllib.request.urlopen(f"{BASE}/metrics", timeout=3) as mr:
             mbody = mr.read().decode()
             assert mr.status == 200 and "asha_women_total" in mbody and "KavyaE2E" not in mbody
+        with urllib.request.urlopen(f"{BASE}/js/ui.js", timeout=3) as jsr:
+            assert jsr.headers.get("Cache-Control") == "no-cache", jsr.headers.get("Cache-Control")
 
         print("PLAYWRIGHT_E2E_OK")
     finally:
