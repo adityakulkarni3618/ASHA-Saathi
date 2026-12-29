@@ -79,6 +79,7 @@ def main():
                     break
                 page.click("button.lang-cycle")
             page.wait_for_selector("text=New visit")
+            assert page.locator(".facility-card").count() >= 1
             assert page.evaluate("document.getElementById('conn').offsetWidth < 200"), "Online pill must stay compact"
             page.set_viewport_size({"width": 360, "height": 780})
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), "ASHA Home must not overflow 360px mobile"
@@ -234,6 +235,8 @@ def main():
 
             opage.click("a[href='#/stats']")
             opage.wait_for_selector("text=PHC & Block Performance", timeout=10000)
+            assert opage.locator("svg.trend-chart").count() == 1
+            assert opage.locator(".sla-gauge-card").count() == 1
             opage.set_viewport_size({"width": 360, "height": 780})
             assert opage.evaluate("getComputedStyle(document.querySelector('.stats')).gridTemplateColumns.trim().split(/\\s+/).length === 1")
             opage.set_viewport_size({"width": 768, "height": 1024})
@@ -256,6 +259,8 @@ def main():
 
             apage.click("a[href='#/admin']")
             apage.wait_for_selector("text=System Readiness & Adapters", timeout=10000)
+            apage.click("button:has-text('Run Live Adapter Probe')")
+            apage.wait_for_selector("text=SMS (mock)", timeout=5000)
             apage.click("tr:has-text('asha2') button:has-text('Revoke')")
             apage.wait_for_selector("text=Revoked active sessions for asha2", timeout=5000)
 
