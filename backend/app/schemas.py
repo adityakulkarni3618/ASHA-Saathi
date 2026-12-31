@@ -21,6 +21,13 @@ class ConsentIn(BaseModel):
     given_at: str | None = None
 
 
+class BirthPlanIn(BaseModel):
+    facility: str = Field(default="", max_length=120)
+    transport_ready: bool = False
+    blood_donor: bool = False
+    mcp_card_ready: bool = False
+
+
 class WomanOp(BaseModel):
     op: Literal["create_woman"]
     client_uuid: str = Field(min_length=8, max_length=64)
@@ -34,6 +41,8 @@ class WomanOp(BaseModel):
     high_risk_history: bool = False
     td_status: Literal["none", "td1", "td2", "booster"] | None = None
     ifa_tablets: int | None = Field(default=None, ge=0, le=500)
+    edd_date: str | None = None
+    birth_plan: BirthPlanIn | None = None
     consent: ConsentIn
 
 
@@ -49,15 +58,40 @@ class VisitOp(BaseModel):
     bp_sys: int | None = None
     bp_dia: int | None = None
     hb: float | None = None
+    temp_c: float | None = None
+    pulse: int | None = None
+    spo2: int | None = None
+    urine_protein: Literal["nil", "trace", "+1", "+2"] | None = None
+    baby_temp_c: float | None = None
+    baby_resp_rate: int | None = None
+    kmc_started: bool = False
+    jaundice_seen: bool = False
+    attachment_b64: str | None = Field(default=None, max_length=220000)
     symptoms: list[str] = Field(default_factory=list, max_length=20)
     ifa_given: int | None = Field(default=None, ge=0, le=360)
     td_dose: Literal["td1", "td2", "booster"] | None = None
     calcium_given: bool = False
     birth_doses_given: list[Literal["bcg", "opv0", "hepb"]] = Field(default_factory=list, max_length=5)
     notes: str = Field(default="", max_length=500)
-    entered_via: Literal["app", "voice", "sms", "ivr"] = "app"
+    entered_via: Literal["app", "voice", "sms", "ivr", "whatsapp"] = "app"
     readback_confirmed: bool = True
     assisted: bool = False
+
+
+class BirthPlanOp(BaseModel):
+    op: Literal["update_birth_plan"]
+    client_uuid: str = Field(min_length=8, max_length=64)
+    woman_code: str = Field(max_length=16)
+    edd_date: str | None = None
+    birth_plan: BirthPlanIn
+
+
+class MissedVisitOp(BaseModel):
+    op: Literal["log_missed_visit"]
+    client_uuid: str = Field(min_length=8, max_length=64)
+    woman_code: str = Field(max_length=16)
+    missed_reason: Literal["maika", "hospitalized", "refused", "unavailable"]
+    next_visit_due: str | None = None
 
 
 class WithdrawOp(BaseModel):
@@ -76,7 +110,7 @@ class DeliveryOp(BaseModel):
     birth_weight_kg: float | None = Field(default=None, ge=0.4, le=6.5)
 
 
-Op = Annotated[Union[WomanOp, VisitOp, DeliveryOp, WithdrawOp], Field(discriminator="op")]
+Op = Annotated[Union[WomanOp, VisitOp, DeliveryOp, BirthPlanOp, MissedVisitOp, WithdrawOp], Field(discriminator="op")]
 
 
 class SyncIn(BaseModel):
@@ -247,6 +281,25 @@ class PushSubscribeIn(BaseModel):
 
 class PushUnsubscribeIn(BaseModel):
     endpoint: str = Field(min_length=12, max_length=2000)
+
+
+class TransportIn(BaseModel):
+    transport_status: Literal["requested", "assigned", "en_route", "arrived"]
+    ambulance_ref: str = Field(default="", max_length=80)
+
+
+class ReassignIn(BaseModel):
+    from_asha_id: int
+    to_asha_id: int
+    village_id: int | None = None
+    woman_codes: list[str] = Field(default_factory=list, max_length=200)
+
+
+class WhatsAppInboundIn(BaseModel):
+    sender: str = Field(alias="from", max_length=32)
+    text: str = Field(max_length=400)
+
+    model_config = {"populate_by_name": True}
 
 
 

@@ -77,6 +77,10 @@ class Woman(Base):
     td_status: Mapped[str | None] = mapped_column(String(20), nullable=True)
     ifa_tablets: Mapped[int] = mapped_column(Integer, default=0)
     birth_doses: Mapped[list | None] = mapped_column(JSON, default=list)
+    edd_date: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    missed_reason: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    missed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    birth_plan: Mapped[dict | None] = mapped_column(JSON, default=dict)
 
     visits: Mapped[list["Visit"]] = relationship(
         back_populates="woman", cascade="all, delete-orphan", order_by="Visit.visit_date.desc()"
@@ -100,6 +104,15 @@ class Visit(Base):
     bp_sys: Mapped[int | None] = mapped_column(Integer, nullable=True)
     bp_dia: Mapped[int | None] = mapped_column(Integer, nullable=True)
     hb: Mapped[float | None] = mapped_column(Float, nullable=True)
+    temp_c: Mapped[float | None] = mapped_column(Float, nullable=True)
+    pulse: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    spo2: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    urine_protein: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    baby_temp_c: Mapped[float | None] = mapped_column(Float, nullable=True)
+    baby_resp_rate: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    kmc_started: Mapped[bool] = mapped_column(Boolean, default=False)
+    jaundice_seen: Mapped[bool] = mapped_column(Boolean, default=False)
+    attachment_b64: Mapped[str | None] = mapped_column(Text, nullable=True)
     symptoms: Mapped[list] = mapped_column(JSON, default=list)
     entered_via: Mapped[str] = mapped_column(String(10), default="app")  # app | voice | sms | ivr
     readback_confirmed: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -143,6 +156,9 @@ class Referral(Base):
     outcome_note: Mapped[str] = mapped_column(Text, default="")
     outcome_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     outcome_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    transport_status: Mapped[str] = mapped_column(String(20), default="none")  # none | requested | assigned | en_route | arrived
+    transport_updated_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    ambulance_ref: Mapped[str | None] = mapped_column(String(80), nullable=True)
 
     visit: Mapped["Visit"] = relationship(back_populates="referral")
     woman: Mapped["Woman"] = relationship()
@@ -242,6 +258,20 @@ class PushSubscription(Base):
     user_agent: Mapped[str] = mapped_column(String(120), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     last_sent_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class SyncLog(Base):
+    """De-identified offline sync batch diagnostics (never stores patient names/readings)."""
+
+    __tablename__ = "sync_logs"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    ts: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    total_ops: Mapped[int] = mapped_column(Integer, default=0)
+    ok_ops: Mapped[int] = mapped_column(Integer, default=0)
+    dup_ops: Mapped[int] = mapped_column(Integer, default=0)
+    failed_ops: Mapped[int] = mapped_column(Integer, default=0)
+    first_error: Mapped[str | None] = mapped_column(String(120), nullable=True)
 
 
 
