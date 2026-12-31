@@ -58,6 +58,19 @@ def diagnose_adapters() -> dict:
     elif abdm_p != "mock":
         abdm_missing.append(f"unknown_provider:{abdm_p}")
 
+    wa_p = s.whatsapp_provider.lower().strip()
+    wa_missing: list[str] = []
+    if wa_p == "meta":
+        if not s.whatsapp_phone_id:
+            wa_missing.append("WHATSAPP_PHONE_ID")
+        if not s.whatsapp_api_token:
+            wa_missing.append("WHATSAPP_API_TOKEN")
+    elif wa_p == "webhook":
+        if not _valid_http_url(s.whatsapp_api_url):
+            wa_missing.append("WHATSAPP_API_URL")
+    elif wa_p != "mock":
+        wa_missing.append(f"unknown_provider:{wa_p}")
+
     whisper_installed = importlib.util.find_spec("faster_whisper") is not None
 
     return {
@@ -77,6 +90,11 @@ def diagnose_adapters() -> dict:
             "provider": abdm_p,
             "configured": len(abdm_missing) == 0,
             "missing": abdm_missing,
+        },
+        "whatsapp": {
+            "provider": wa_p,
+            "configured": len(wa_missing) == 0,
+            "missing": wa_missing,
         },
         "whisper": {
             "installed": whisper_installed,

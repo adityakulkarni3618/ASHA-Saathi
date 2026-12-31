@@ -69,24 +69,75 @@ export async function recordVisit(code, v) {
   const td_dose = v.td_dose || null;
   const calcium_given = !!v.calcium_given;
   const birth_doses_given = v.birth_doses_given || [];
+  const temp_c = v.temp_c ?? null;
+  const pulse = v.pulse ?? null;
+  const spo2 = v.spo2 ?? null;
+  const urine_protein = v.urine_protein || null;
+  const baby_temp_c = visit_type === "pnc" ? (v.baby_temp_c ?? null) : null;
+  const baby_resp_rate = visit_type === "pnc" ? (v.baby_resp_rate ?? null) : null;
+  const kmc_started = visit_type === "pnc" && !!v.kmc_started;
+  const jaundice_seen = visit_type === "pnc" && !!v.jaundice_seen;
+  const attachment_b64 = v.attachment_b64 || null;
   const notes = String(v.notes || "").trim().slice(0, 500);
-  const risk = assess({ age: woman.age, weeks: v.weeks, bp_sys: v.bp_sys, bp_dia: v.bp_dia, hb: v.hb, symptoms: v.symptoms, entered_via: v.entered_via, readback_confirmed: v.readback_confirmed, visit_type, postpartum_days });
-  const op = { op: "create_visit", client_uuid: uuid(), woman_code: code, visit_date: now, captured_at: now, visit_type, postpartum_days, weeks: v.weeks ?? null, bp_sys: v.bp_sys ?? null, bp_dia: v.bp_dia ?? null,
-    hb: v.hb ?? null, symptoms: v.symptoms || [], ifa_given, td_dose, calcium_given, birth_doses_given, notes,
-    entered_via: v.entered_via || "app", readback_confirmed: v.readback_confirmed ?? true, assisted: !!v.assisted };
-  const local = { client_uuid: op.client_uuid, visit_date: now, visit_type, postpartum_days, weeks: op.weeks, bp_sys: op.bp_sys, bp_dia: op.bp_dia, hb: op.hb, symptoms: op.symptoms,
-    ifa_given, td_dose, calcium_given, birth_doses_given, notes, risk, referral: null, state: "queued" };
+  const risk = assess({
+    age: woman.age, weeks: v.weeks, bp_sys: v.bp_sys, bp_dia: v.bp_dia, hb: v.hb, symptoms: v.symptoms,
+    entered_via: v.entered_via, readback_confirmed: v.readback_confirmed, visit_type, postpartum_days,
+    temp_c, pulse, spo2, urine_protein, baby_temp_c, baby_resp_rate, jaundice_seen,
+  });
+  const op = {
+    op: "create_visit", client_uuid: uuid(), woman_code: code, visit_date: now, captured_at: now, visit_type, postpartum_days,
+    weeks: v.weeks ?? null, bp_sys: v.bp_sys ?? null, bp_dia: v.bp_dia ?? null, hb: v.hb ?? null,
+    temp_c, pulse, spo2, urine_protein, baby_temp_c, baby_resp_rate, kmc_started, jaundice_seen, attachment_b64,
+    symptoms: v.symptoms || [], ifa_given, td_dose, calcium_given, birth_doses_given, notes,
+    entered_via: v.entered_via || "app", readback_confirmed: v.readback_confirmed ?? true, assisted: !!v.assisted,
+  };
+  const local = {
+    client_uuid: op.client_uuid, visit_date: now, visit_type, postpartum_days, weeks: op.weeks, bp_sys: op.bp_sys, bp_dia: op.bp_dia, hb: op.hb,
+    temp_c, pulse, spo2, urine_protein, baby_temp_c, baby_resp_rate, kmc_started, jaundice_seen, attachment_b64,
+    symptoms: op.symptoms, ifa_given, td_dose, calcium_given, birth_doses_given, notes, risk, referral: null, state: "queued",
+  };
   woman.visits = [local, ...woman.visits];
   if (ifa_given) woman.ifa_tablets = (woman.ifa_tablets || 0) + ifa_given;
   if (td_dose) woman.td_status = td_dose;
   if (birth_doses_given.length) woman.birth_doses = [...new Set([...(woman.birth_doses || []), ...birth_doses_given])].sort();
+  if (visit_type === "anc" && op.weeks && !woman.edd_date) {
+    woman.edd_date = new Date(Date.now() + Math.max(0, 40 - op.weeks) * 7 * 86400000).toISOString();
+  }
   woman.last_level = risk.level; woman.last_uncertain = risk.uncertain; woman.last_visit_at = now;
   woman.next_visit_due = nextVisitDue(now, risk.level, risk.uncertain, op.weeks, visit_type, postpartum_days);
+  woman.missed_reason = null; woman.missed_at = null;
   woman.overdue_days = null;
   woman.status = risk.needs_officer ? "Under review" : "Received";
   await womanPut(woman);
   await enqueue(op, local);
   return { op, risk, local };
+}
+
+export async function updateBirthPlan(code, { edd_date = null, birth_plan }) {
+  const woman = await womanGet(code);
+  const op = { op: "update_birth_plan", client_uuid: uuid(), woman_code: code, edd_date, birth_plan };
+  if (woman) {
+    if (edd_date) woman.edd_date = edd_date;
+    woman.birth_plan = birth_plan;
+    await womanPut(woman);
+  }
+  await enqueue(op);
+  return op;
+}
+
+export async function logMissedVisit(code, { missed_reason, next_visit_due = null }) {
+  const woman = await womanGet(code);
+  const due = next_visit_due || new Date(Date.now() + 3 * 86400000).toISOString();
+  const op = { op: "log_missed_visit", client_uuid: uuid(), woman_code: code, missed_reason, next_visit_due: due };
+  if (woman) {
+    woman.missed_reason = missed_reason;
+    woman.missed_at = new Date().toISOString();
+    woman.next_visit_due = due;
+    woman.overdue_days = null;
+    await womanPut(woman);
+  }
+  await enqueue(op);
+  return op;
 }
 
 export async function withdrawWoman(code) {

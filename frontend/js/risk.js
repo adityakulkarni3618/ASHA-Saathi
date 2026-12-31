@@ -1,6 +1,6 @@
 // Mirror of backend/app/risk.py. Gives the ASHA the same provisional answer with no network.
 // The server recomputes and is authoritative; tests/test_risk_parity.py keeps both in step.
-export const ENGINE_VERSION = "rules-1.2";
+export const ENGINE_VERSION = "rules-1.3";
 export const CRITICAL = ["convulsions", "heavy_postpartum_bleeding", "newborn_danger", "unconscious", "vaginal_bleeding"];
 export const DANGER = ["blurred_vision", "breathlessness", "foul_discharge", "high_fever_chills", "leaking_fluid", "reduced_fetal_movement", "severe_abdominal_pain", "severe_headache"];
 export const MILD = { fever: 20, severe_vomiting: 15, swelling: 15 };
@@ -8,7 +8,10 @@ export const ALL_SYMPTOMS = [...CRITICAL, ...DANGER, ...Object.keys(MILD), "labo
 
 const nn = (x) => x !== null && x !== undefined;
 
-export function assess({ age, weeks, bp_sys, bp_dia, hb, symptoms, entered_via = "app", readback_confirmed = true, visit_type = "anc", postpartum_days = null }) {
+export function assess({
+  age, weeks, bp_sys, bp_dia, hb, symptoms, entered_via = "app", readback_confirmed = true, visit_type = "anc", postpartum_days = null,
+  temp_c = null, pulse = null, spo2 = null, urine_protein = null, baby_temp_c = null, baby_resp_rate = null, jaundice_seen = false,
+}) {
   const sy = new Set((symptoms || []).filter((s) => ALL_SYMPTOMS.includes(s)));
   const vtype = visit_type === "pnc" ? "pnc" : "anc";
   const a = { level: "low", score: 0, confidence: 95, uncertain: false, critical: false, advice: "routine", reasons: [], needs_officer: false, version: ENGINE_VERSION };
@@ -27,6 +30,13 @@ export function assess({ age, weeks, bp_sys, bp_dia, hb, symptoms, entered_via =
     if (nn(weeks) && !(weeks >= 1 && weeks <= 45)) { suspect = true; info("weeks_implausible", { weeks }); weeks = null; }
   } else {
     if (nn(postpartum_days) && !(postpartum_days >= 0 && postpartum_days <= 42)) { suspect = true; info("pnc_days_implausible", { days: postpartum_days }); postpartum_days = null; }
+  }
+  if (nn(temp_c) && !(temp_c >= 34.0 && temp_c <= 43.0)) { suspect = true; info("temp_implausible", { temp: temp_c }); temp_c = null; }
+  if (nn(pulse) && !(pulse >= 35 && pulse <= 220)) { suspect = true; info("pulse_implausible", { pulse }); pulse = null; }
+  if (nn(spo2) && !(spo2 >= 50 && spo2 <= 100)) { suspect = true; info("spo2_implausible", { spo2 }); spo2 = null; }
+  if (vtype === "pnc") {
+    if (nn(baby_temp_c) && !(baby_temp_c >= 32.0 && baby_temp_c <= 42.0)) { suspect = true; info("baby_temp_implausible", { temp: baby_temp_c }); baby_temp_c = null; }
+    if (nn(baby_resp_rate) && !(baby_resp_rate >= 15 && baby_resp_rate <= 120)) { suspect = true; info("baby_resp_implausible", { rr: baby_resp_rate }); baby_resp_rate = null; }
   }
 
   let bpHigh = false;
@@ -57,6 +67,34 @@ export function assess({ age, weeks, bp_sys, bp_dia, hb, symptoms, entered_via =
   }
   if (bpHigh && (sy.has("severe_headache") || sy.has("blurred_vision") || sy.has("swelling"))) {
     add("preeclampsia_pattern", 10, "critical"); a.critical = true; forceHigh = true;
+  }
+
+  if (nn(temp_c)) {
+    if (temp_c >= 38.5) { add("temp_high_fever", 45, "high", { temp: temp_c }); forceHigh = true; }
+    else if (temp_c >= 38.0) add("temp_fever", 20, "watch", { temp: temp_c });
+    else if (temp_c < 35.5) { add("temp_hypothermia", 45, "high", { temp: temp_c }); forceHigh = true; }
+  }
+  if (nn(pulse)) {
+    if (pulse >= 120 || pulse < 45) { add("pulse_critical", 55, "critical", { pulse }); a.critical = true; forceHigh = true; }
+    else if (pulse >= 110) add("pulse_high", 25, "watch", { pulse });
+  }
+  if (nn(spo2)) {
+    if (spo2 < 92) { add("spo2_critical", 65, "critical", { spo2 }); a.critical = true; forceHigh = true; }
+    else if (spo2 < 95) { add("spo2_low", 45, "high", { spo2 }); forceHigh = true; }
+  }
+  const uprot = ["nil", "trace", "+1", "+2"].includes(urine_protein) ? urine_protein : null;
+  if (uprot === "+2") {
+    if (bpHigh || sy.has("swelling")) { add("preeclampsia_proteinuria", 50, "critical", { val: uprot }); a.critical = true; }
+    else add("urine_protein_high", 45, "high", { val: uprot });
+    forceHigh = true;
+  } else if (uprot === "+1") {
+    if (bpHigh) { add("preeclampsia_proteinuria", 45, "high", { val: uprot }); forceHigh = true; }
+    else add("urine_protein_watch", 20, "watch", { val: uprot });
+  }
+  if (vtype === "pnc") {
+    if (nn(baby_temp_c) && (baby_temp_c >= 38.0 || baby_temp_c < 35.5)) { add("baby_temp_danger", 50, "high", { temp: baby_temp_c }); forceHigh = true; }
+    if (nn(baby_resp_rate) && baby_resp_rate >= 60) { add("baby_fast_breathing", 60, "critical", { rr: baby_resp_rate }); a.critical = true; forceHigh = true; }
+    if (jaundice_seen) { add("baby_jaundice", 45, "high"); forceHigh = true; }
   }
 
   if (!nn(bp_sys) && !nn(bp_dia)) { conf -= 25; info("bp_missing"); }

@@ -11,7 +11,7 @@ programme's medical officer before any real-world use (see docs/CLINICAL_SAFETY.
 """
 from dataclasses import dataclass, field
 
-ENGINE_VERSION = "rules-1.2"
+ENGINE_VERSION = "rules-1.3"
 
 CRITICAL_SYMPTOMS = {
     "convulsions", "vaginal_bleeding", "unconscious",
@@ -57,6 +57,13 @@ def assess(
     readback_confirmed: bool = True,
     visit_type: str = "anc",
     postpartum_days: int | None = None,
+    temp_c: float | None = None,
+    pulse: int | None = None,
+    spo2: int | None = None,
+    urine_protein: str | None = None,
+    baby_temp_c: float | None = None,
+    baby_resp_rate: int | None = None,
+    jaundice_seen: bool = False,
 ) -> Assessment:
     symptoms = {s for s in (symptoms or []) if s in ALL_SYMPTOMS}
     vtype = "pnc" if visit_type == "pnc" else "anc"
@@ -98,6 +105,27 @@ def assess(
             suspect = True
             a.reasons.append({"code": "pnc_days_implausible", "points": 0, "severity": "info", "params": {"days": postpartum_days}})
             postpartum_days = None
+    if temp_c is not None and not (34.0 <= temp_c <= 43.0):
+        suspect = True
+        a.reasons.append({"code": "temp_implausible", "points": 0, "severity": "info", "params": {"temp": temp_c}})
+        temp_c = None
+    if pulse is not None and not (35 <= pulse <= 220):
+        suspect = True
+        a.reasons.append({"code": "pulse_implausible", "points": 0, "severity": "info", "params": {"pulse": pulse}})
+        pulse = None
+    if spo2 is not None and not (50 <= spo2 <= 100):
+        suspect = True
+        a.reasons.append({"code": "spo2_implausible", "points": 0, "severity": "info", "params": {"spo2": spo2}})
+        spo2 = None
+    if vtype == "pnc":
+        if baby_temp_c is not None and not (32.0 <= baby_temp_c <= 42.0):
+            suspect = True
+            a.reasons.append({"code": "baby_temp_implausible", "points": 0, "severity": "info", "params": {"temp": baby_temp_c}})
+            baby_temp_c = None
+        if baby_resp_rate is not None and not (15 <= baby_resp_rate <= 120):
+            suspect = True
+            a.reasons.append({"code": "baby_resp_implausible", "points": 0, "severity": "info", "params": {"rr": baby_resp_rate}})
+            baby_resp_rate = None
 
     # ---- blood pressure -----------------------------------------------------------------------
     bp_high = False
@@ -160,6 +188,58 @@ def assess(
         add("preeclampsia_pattern", 10, "critical")
         a.critical = True
         force_high = True
+
+    # ---- expanded vitals & dipstick / newborn ------------------------------------------------
+    if temp_c is not None:
+        if temp_c >= 38.5:
+            add("temp_high_fever", 45, "high", temp=temp_c)
+            force_high = True
+        elif temp_c >= 38.0:
+            add("temp_fever", 20, "watch", temp=temp_c)
+        elif temp_c < 35.5:
+            add("temp_hypothermia", 45, "high", temp=temp_c)
+            force_high = True
+    if pulse is not None:
+        if pulse >= 120 or pulse < 45:
+            add("pulse_critical", 55, "critical", pulse=pulse)
+            a.critical = True
+            force_high = True
+        elif pulse >= 110:
+            add("pulse_high", 25, "watch", pulse=pulse)
+    if spo2 is not None:
+        if spo2 < 92:
+            add("spo2_critical", 65, "critical", spo2=spo2)
+            a.critical = True
+            force_high = True
+        elif spo2 < 95:
+            add("spo2_low", 45, "high", spo2=spo2)
+            force_high = True
+    uprot = urine_protein if urine_protein in ("nil", "trace", "+1", "+2") else None
+    if uprot == "+2":
+        if bp_high or "swelling" in symptoms:
+            add("preeclampsia_proteinuria", 50, "critical", val=uprot)
+            a.critical = True
+        else:
+            add("urine_protein_high", 45, "high", val=uprot)
+        force_high = True
+    elif uprot == "+1":
+        if bp_high:
+            add("preeclampsia_proteinuria", 45, "high", val=uprot)
+            force_high = True
+        else:
+            add("urine_protein_watch", 20, "watch", val=uprot)
+
+    if vtype == "pnc":
+        if baby_temp_c is not None and (baby_temp_c >= 38.0 or baby_temp_c < 35.5):
+            add("baby_temp_danger", 50, "high", temp=baby_temp_c)
+            force_high = True
+        if baby_resp_rate is not None and baby_resp_rate >= 60:
+            add("baby_fast_breathing", 60, "critical", rr=baby_resp_rate)
+            a.critical = True
+            force_high = True
+        if jaundice_seen:
+            add("baby_jaundice", 45, "high")
+            force_high = True
 
     # ---- confidence ---------------------------------------------------------------------------
     if bp_sys is None and bp_dia is None:

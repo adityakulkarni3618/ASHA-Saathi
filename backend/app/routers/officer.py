@@ -11,8 +11,8 @@ from .. import audit, events, services
 from ..config import get_settings
 from ..db import SessionLocal, get_db, iso, utcnow
 from ..deps import require
-from ..models import PHC, AuditLog, ConsentRecord, Referral, SmsMessage, User, Visit, Woman
-from ..schemas import DecisionIn, OutcomeIn, PhcDutyIn
+from ..models import PHC, AuditLog, ConsentRecord, Referral, SmsMessage, User, Village, Visit, Woman
+from ..schemas import DecisionIn, OutcomeIn, PhcDutyIn, TransportIn
 from ..services import OpError
 
 router = APIRouter(prefix="/api", tags=["officer"])
@@ -167,6 +167,70 @@ def record_outcome(referral_id: int, body: OutcomeIn, user: User = Depends(requi
         db.rollback()
         raise HTTPException(e.status, e.message)
     return services.case_view(ref)
+
+
+@router.post("/referrals/{referral_id}/transport")
+def update_transport(referral_id: int, body: TransportIn, user: User = Depends(require("asha", "officer", "admin")), db: Session = Depends(get_db)):
+    try:
+        ref = services.record_transport(db, user, referral_id, body.transport_status, body.ambulance_ref)
+        db.commit()
+    except OpError as e:
+        db.rollback()
+        raise HTTPException(e.status, e.message)
+    return services.case_view(ref)
+
+
+@router.get("/referrals/fru")
+def fru_desk(
+    limit: int = Query(default=100, ge=1, le=300),
+    user: User = Depends(require("officer", "admin")),
+    db: Session = Depends(get_db),
+):
+    """CHC / FRU receiving desk feed: approved referrals and active high-risk transport arrivals."""
+    q = (
+        _scope(select(Referral), Referral, user)
+        .options(
+            joinedload(Referral.visit),
+            joinedload(Referral.woman).joinedload(Woman.village),
+            joinedload(Referral.woman).joinedload(Woman.asha),
+            joinedload(Referral.woman).selectinload(Woman.visits),
+        )
+        .where(Referral.status == "approved")
+        .order_by(Referral.decided_at.desc())
+        .limit(limit)
+    )
+    rows = db.execute(q).scalars().unique().all()
+    stage_order = {"en_route": 0, "assigned": 1, "requested": 2, "none": 3, "arrived": 4}
+    cases = [services.case_view(r) for r in rows]
+    cases.sort(key=lambda c: (stage_order.get(c.get("transport_status", "none"), 3), not c["visit"]["risk"]["critical"]))
+    return cases
+
+
+@router.get("/phc/ashas")
+def phc_ashas(user: User = Depends(require("officer", "admin")), db: Session = Depends(get_db)):
+    """List ASHAs and villages in the officer's PHC (or all for admin) for leave reassignment & supervision."""
+    uq = select(User).where(User.role == "asha")
+    vq = select(Village)
+    if user.role != "admin":
+        uq = uq.where(User.phc_id == user.phc_id)
+        vq = vq.where(Village.phc_id == user.phc_id)
+    ashas = db.execute(uq.order_by(User.full_name)).scalars().all()
+    villages = db.execute(vq.order_by(Village.name)).scalars().all()
+    return {
+        "ashas": [{"id": a.id, "username": a.username, "full_name": a.full_name, "active": a.active, "phc_id": a.phc_id} for a in ashas],
+        "villages": [{"id": v.id, "name": v.name, "phc_id": v.phc_id} for v in villages],
+    }
+
+
+@router.get("/stats/nhm-claims")
+def nhm_claims(
+    days: int = Query(default=30, ge=1, le=365),
+    asha_id: int | None = Query(default=None, ge=1),
+    user: User = Depends(require("officer", "admin")),
+    db: Session = Depends(get_db),
+):
+    """De-identified NHM / HBNC incentive activity ledger summary for supervision."""
+    return services.nhm_claims_summary(db, user, days=days, asha_id=asha_id)
 
 
 @router.get("/watchlist")

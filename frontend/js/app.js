@@ -3,7 +3,7 @@ import { LANGS, getLang, setLang, t, initI18n } from "./i18n.js";
 import { kvGet, kvSet, queueAll, rawReadAll, wipe } from "./db.js";
 import { initVault, hasPinEnabled, isVaultLocked, lockVault, unlockWithPin, enablePin, disablePin, resetVaultState } from "./crypto.js";
 import { bus, state, startSync, refreshCounts, refreshFromServer, syncNow } from "./sync.js";
-import { h, clear, confirmDialog, toast, initTabGlide, skeletonPage, withProgress, playBiometricSequence, uiIcon, ashaHeroVector } from "./ui.js";
+import { h, clear, confirmDialog, toast, initTabGlide, skeletonPage, withProgress, playBiometricSequence, uiIcon, ashaHeroVector } from "./ui.js?v=33";
 import * as A from "./views-asha.js";
 import * as O from "./views-officer.js";
 import { statusPage } from "./views-public.js";
@@ -12,8 +12,8 @@ import { hasPlatformBiometric, enrollPasskey, verifyPasskey, listPasskeys, delet
 const root = document.getElementById("app");
 const ctx = { user: null, lastResult: null, installPrompt: null, go: (p) => { location.hash = "#" + p; }, render: () => route() };
 
-const OFFICER_TABS = [["/queue", "Review queue"], ["/referred", "Referred"], ["/reviewed", "Reviewed"], ["/watch", "Watchlist"], ["/audit", "Audit"], ["/stats", "Stats"]];
-const ASHA_TABS = [["/", "nav_home", "home"], ["/women", "nav_women", "users"], ["/sync", "nav_sync", "sync"]];
+const OFFICER_TABS = [["/queue", "Review queue"], ["/referred", "Referred"], ["/fru", "FRU Desk"], ["/reviewed", "Reviewed"], ["/watch", "Watchlist"], ["/audit", "Audit"], ["/stats", "Stats"]];
+const ASHA_TABS = [["/", "nav_home", "home"], ["/beat", "nav_beat", "map"], ["/women", "nav_women", "users"], ["/sync", "nav_sync", "sync"]];
 
 function getTheme() {
   const saved = typeof localStorage !== "undefined" && localStorage.getItem("theme");
@@ -619,10 +619,10 @@ async function route() {
     if (asha && isVaultLocked()) return paint(unlockView());
     let view;
     if (asha) {
-      view = ({ "/": () => A.home(ctx), "/women": () => A.womenList(ctx, params.get("filter")), "/woman": () => A.womanDetail(ctx, arg), "/register": () => A.register(ctx),
+      view = ({ "/": () => A.home(ctx), "/beat": () => A.beatView(ctx), "/women": () => A.womenList(ctx, params.get("filter")), "/woman": () => A.womanDetail(ctx, arg), "/register": () => A.register(ctx),
         "/visit": () => A.visitForm(ctx, arg), "/result": () => A.result(ctx), "/sync": () => A.syncPage(ctx) })[path];
     } else {
-      view = ({ "/": () => O.queue(ctx, "pending"), "/queue": () => O.queue(ctx, "pending"), "/referred": () => O.queue(ctx, "approved"), "/reviewed": () => O.queue(ctx, "rejected"),
+      view = ({ "/": () => O.queue(ctx, "pending"), "/queue": () => O.queue(ctx, "pending"), "/referred": () => O.queue(ctx, "approved"), "/fru": () => O.fruDesk(ctx), "/reviewed": () => O.queue(ctx, "rejected"),
         "/watch": () => O.watchlist(ctx), "/audit": () => O.auditView(), "/stats": () => O.stats(ctx),
         "/outbox": () => (ctx.user.role === "admin" ? O.outbox(ctx) : O.queue(ctx, "pending")),
         "/simulator": () => (ctx.user.role === "admin" ? O.simulatorView() : O.queue(ctx, "pending")),
@@ -651,7 +651,7 @@ bus.addEventListener("change", () => {
   if (sync) sync.textContent = t("nav_sync") + (state.pending + state.failed ? ` (${state.pending + state.failed})` : "");
 });
 // fresh data arrived: redraw list-style screens only, never a form someone may be typing into
-bus.addEventListener("data", () => { if (ctx.user && ["", "women", "sync", "woman", "result"].includes((location.hash.slice(1) || "/").split("/")[1] || "")) route(); });
+bus.addEventListener("data", () => { if (ctx.user && ["", "beat", "women", "sync", "woman", "result"].includes((location.hash.slice(1) || "/").split("/")[1] || "")) route(); });
 window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); ctx.installPrompt = e; if (ctx.user?.role === "asha" || !ctx.user) route(); });
 window.addEventListener("hashchange", route);
 

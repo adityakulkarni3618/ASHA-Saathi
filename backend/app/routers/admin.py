@@ -16,12 +16,13 @@ from ..config import get_settings
 from ..db import get_db, iso, utcnow
 from ..deps import require
 from ..integrations import health as adapter_health
-from ..models import PHC, AuditLog, InviteCode, Referral, SmsMessage, User, Village, WebAuthnCredential
-from ..schemas import InviteCreateIn, IvrInboundIn, PhcCreateIn, PhcPatchIn, SmsInboundIn, UserCreateIn, UserPatchIn, VillageCreateIn
+from ..models import PHC, AuditLog, InviteCode, Referral, SmsMessage, SyncLog, User, Village, WebAuthnCredential
+from ..schemas import InviteCreateIn, IvrInboundIn, PhcCreateIn, PhcPatchIn, ReassignIn, SmsInboundIn, UserCreateIn, UserPatchIn, VillageCreateIn, WhatsAppInboundIn
 from ..security import encrypt, hash_password, mask_phone, new_code, normalize_code, normalize_phone, subject_hash
 from . import ivr as ivr_router
 from . import officer as officer_router
 from . import sms as sms_router
+from . import whatsapp as whatsapp_router
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
@@ -77,6 +78,7 @@ def system_readiness(user: User = Depends(require("admin")), db: Session = Depen
             "sms": s.sms_provider,
             "phc": s.phc_provider,
             "abdm": s.abdm_provider,
+            "whatsapp": s.whatsapp_provider,
         },
         "outbox": {k: outbox.get(k, 0) for k in ("queued", "sent", "failed")},
     }
@@ -369,6 +371,52 @@ def export_weekly_summary(user: User = Depends(require("officer", "admin")), db:
 def sim_sms(body: SmsInboundIn, user: User = Depends(require("admin")), db: Session = Depends(get_db)):
     """Admin-only interactive SMS simulator delegating to the real inbound SMS handler."""
     return sms_router.inbound(body, x_webhook_secret=get_settings().sms_webhook_secret, db=db)
+
+
+@router.post("/sim/whatsapp")
+def sim_whatsapp(body: WhatsAppInboundIn, user: User = Depends(require("admin")), db: Session = Depends(get_db)):
+    """Admin-only interactive WhatsApp simulator delegating to the real inbound WhatsApp handler."""
+    return whatsapp_router.inbound(body, x_webhook_secret=get_settings().sms_webhook_secret, db=db)
+
+
+@router.post("/reassign")
+def reassign_asha_cohort(body: ReassignIn, user: User = Depends(require("officer", "admin")), db: Session = Depends(get_db)):
+    """Reassign women (all or by village/codes) when an ASHA goes on leave or transfers."""
+    try:
+        res = services.reassign_women(db, user, body.from_asha_id, body.to_asha_id, body.village_id, body.woman_codes)
+        db.commit()
+        return res
+    except services.OpError as e:
+        db.rollback()
+        raise HTTPException(e.status, e.message)
+
+
+@router.get("/sync-diagnostics")
+def sync_diagnostics(user: User = Depends(require("officer", "admin")), db: Session = Depends(get_db)):
+    """De-identified offline sync batch health and failed operation counts (zero PII)."""
+    q = select(SyncLog, User.username, User.phc_id).outerjoin(User, User.id == SyncLog.user_id).order_by(SyncLog.id.desc())
+    if user.role == "officer":
+        q = q.where(User.phc_id == user.phc_id)
+    rows = db.execute(q.limit(50)).all()
+    sms_failed = db.execute(select(func.count(SmsMessage.id)).where(SmsMessage.status == "failed")).scalar_one()
+    sms_queued = db.execute(select(func.count(SmsMessage.id)).where(SmsMessage.status == "queued")).scalar_one()
+    return {
+        "sms_failed": sms_failed,
+        "sms_queued": sms_queued,
+        "recent_batches": [
+            {
+                "id": sl.id,
+                "ts": iso(sl.ts),
+                "username": uname or "asha",
+                "total_ops": sl.total_ops,
+                "ok_ops": sl.ok_ops,
+                "dup_ops": sl.dup_ops,
+                "failed_ops": sl.failed_ops,
+                "first_error": sl.first_error,
+            }
+            for sl, uname, _ in rows
+        ],
+    }
 
 
 @router.post("/sim/ivr")

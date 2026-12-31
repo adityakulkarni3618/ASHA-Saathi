@@ -8,7 +8,7 @@ export async function initI18n() {
   const entries = await Promise.all(
     ["en", "mr", "hi"].map(async (code) => {
       try {
-        const res = await fetch(`/i18n/${code}.json?v=24`, { cache: "force-cache" });
+        const res = await fetch(`/i18n/${code}.json?v=34`, { cache: "force-cache" });
         if (!res.ok) return [code, {}];
         return [code, await res.json()];
       } catch {
@@ -35,19 +35,40 @@ const REASONS = {
     preterm_labour: "Labour pains before 37 weeks", labour_signs: "Labour pains", preeclampsia_pattern: "High BP with headache, blurred vision or swelling (possible pre-eclampsia)",
     bp_incomplete: "Only one BP number was entered", bp_implausible: "BP {sys}/{dia} looks like a mistake", hb_implausible: "Hb {hb} looks like a mistake", age_implausible: "Age looks like a mistake", weeks_implausible: "Weeks pregnant looks like a mistake", pnc_days_implausible: "Post-delivery days look like a mistake",
     bp_missing: "BP was not measured", voice_unconfirmed: "Spoken values were not confirmed", model_flag: "Second-opinion model asked for a doctor's look",
-    trend_bp_jump: "BP rose sharply since last visit ({prev_sys}/{prev_dia} → {sys}/{dia})", trend_hb_drop: "Haemoglobin dropped sharply ({prev_hb} → {hb})", high_risk_history: "Previous pregnancy complication noted" },
+    trend_bp_jump: "BP rose sharply since last visit ({prev_sys}/{prev_dia} → {sys}/{dia})", trend_hb_drop: "Haemoglobin dropped sharply ({prev_hb} → {hb})", high_risk_history: "Previous pregnancy complication noted",
+    temp_high_fever: "High maternal fever ({temp}°C)", temp_fever: "Fever ({temp}°C)", temp_hypothermia: "Low body temperature ({temp}°C)",
+    pulse_critical: "Critical maternal pulse ({pulse} bpm)", pulse_high: "Rapid pulse ({pulse} bpm)",
+    spo2_critical: "Critically low oxygen SpO₂ ({spo2}%)", spo2_low: "Low oxygen SpO₂ ({spo2}%)",
+    preeclampsia_proteinuria: "High BP/swelling with urine protein {val} (pre-eclampsia sign)", urine_protein_high: "High urine protein ({val})", urine_protein_watch: "Urine protein {val}",
+    baby_temp_danger: "Newborn abnormal temperature ({temp}°C)", baby_fast_breathing: "Newborn fast breathing ({rr}/min)", baby_jaundice: "Newborn jaundice seen",
+    temp_implausible: "Temperature {temp}°C looks like a mistake", pulse_implausible: "Pulse {pulse} looks like a mistake", spo2_implausible: "SpO₂ {spo2}% looks like a mistake",
+    baby_temp_implausible: "Newborn temperature {temp}°C looks like a mistake", baby_resp_implausible: "Newborn breathing rate {rr} looks like a mistake" },
   mr: { bp_severe: "रक्तदाब खूप जास्त ({sys}/{dia})", bp_high: "रक्तदाब जास्त ({sys}/{dia})", bp_shock: "रक्तदाब धोकादायकरीत्या कमी ({sys}/{dia})", bp_borderline: "रक्तदाब सीमारेषेवर ({sys}/{dia})", bp_low: "रक्तदाब कमी ({sys}/{dia})",
     hb_severe: "तीव्र रक्तक्षय (Hb {hb})", hb_moderate: "मध्यम रक्तक्षय (Hb {hb})", hb_mild: "सौम्य रक्तक्षय (Hb {hb})", age_young: "18 वर्षांपेक्षा कमी वय", age_older: "35 वर्षे किंवा जास्त वय", post_term: "{weeks} आठवडे: तारीख उलटून गेली",
     preterm_labour: "37 आठवड्यांपूर्वी प्रसववेदना", labour_signs: "प्रसववेदना", preeclampsia_pattern: "जास्त BP सोबत डोकेदुखी, धूसर दिसणे किंवा सूज (प्रीक्लॅम्पसियाची शक्यता)",
     bp_incomplete: "BP चा एकच आकडा भरला", bp_implausible: "BP {sys}/{dia} चुकीचा वाटतो", hb_implausible: "Hb {hb} चुकीचा वाटतो", age_implausible: "वय चुकीचे वाटते", weeks_implausible: "आठवडे चुकीचे वाटतात", pnc_days_implausible: "प्रसूतीनंतरचे दिवस चुकीचे वाटतात",
     bp_missing: "BP मोजला नाही", voice_unconfirmed: "बोललेले आकडे पक्के केले नाहीत", model_flag: "दुसऱ्या तपासणीने डॉक्टरांना दाखवायला सांगितले",
-    trend_bp_jump: "मागील भेटीपेक्षा BP झपाट्याने वाढला ({prev_sys}/{prev_dia} → {sys}/{dia})", trend_hb_drop: "हिमोग्लोबिन झपाट्याने घटले ({prev_hb} → {hb})", high_risk_history: "मागील गर्भधारणेतील गुंतागुंत नोंदवली आहे" },
+    trend_bp_jump: "मागील भेटीपेक्षा BP झपाट्याने वाढला ({prev_sys}/{prev_dia} → {sys}/{dia})", trend_hb_drop: "हिमोग्लोबिन झपाट्याने घटले ({prev_hb} → {hb})", high_risk_history: "मागील गर्भधारणेतील गुंतागुंत नोंदवली आहे",
+    temp_high_fever: "तीव्र ताप ({temp}°C)", temp_fever: "ताप ({temp}°C)", temp_hypothermia: "शरीराचे तापमान खूप कमी ({temp}°C)",
+    pulse_critical: "धोकादायक नाडी दर ({pulse} bpm)", pulse_high: "वेगवान नाडी ({pulse} bpm)",
+    spo2_critical: "अति-कमी ऑक्सिजन SpO₂ ({spo2}%)", spo2_low: "कमी ऑक्सिजन SpO₂ ({spo2}%)",
+    preeclampsia_proteinuria: "जास्त BP/सूज आणि लघवीत प्रोटीन {val} (प्रीक्लॅम्पसियाची शक्यता)", urine_protein_high: "लघवीत जास्त प्रोटीन ({val})", urine_protein_watch: "लघवीत प्रोटीन {val}",
+    baby_temp_danger: "बाळाचे तापमान असुरक्षित ({temp}°C)", baby_fast_breathing: "बाळाचा श्वास खूप जलद ({rr}/मिनिट)", baby_jaundice: "नवजात बाळाला कावीळ",
+    temp_implausible: "तापमान {temp}°C चुकीचे वाटते", pulse_implausible: "नाडी {pulse} चुकीची वाटते", spo2_implausible: "SpO₂ {spo2}% चुकीचे वाटते",
+    baby_temp_implausible: "बाळाचे तापमान {temp}°C चुकीचे वाटते", baby_resp_implausible: "बाळाचा श्वास दर {rr} चुकीचा वाटतो" },
   hi: { bp_severe: "रक्तचाप बहुत ज़्यादा ({sys}/{dia})", bp_high: "रक्तचाप ज़्यादा ({sys}/{dia})", bp_shock: "रक्तचाप ख़तरनाक रूप से कम ({sys}/{dia})", bp_borderline: "रक्तचाप सीमा पर ({sys}/{dia})", bp_low: "रक्तचाप कम ({sys}/{dia})",
     hb_severe: "गंभीर खून की कमी (Hb {hb})", hb_moderate: "मध्यम खून की कमी (Hb {hb})", hb_mild: "हल्की खून की कमी (Hb {hb})", age_young: "18 वर्ष से कम उम्र", age_older: "35 वर्ष या ज़्यादा उम्र", post_term: "{weeks} सप्ताह: तारीख़ निकल गई",
     preterm_labour: "37 सप्ताह से पहले प्रसव पीड़ा", labour_signs: "प्रसव पीड़ा", preeclampsia_pattern: "ज़्यादा BP के साथ सिरदर्द, धुंधला दिखना या सूजन (प्रीक्लेम्पसिया की आशंका)",
     bp_incomplete: "BP की सिर्फ़ एक संख्या भरी", bp_implausible: "BP {sys}/{dia} गलत लगता है", hb_implausible: "Hb {hb} गलत लगता है", age_implausible: "उम्र गलत लगती है", weeks_implausible: "सप्ताह गलत लगते हैं", pnc_days_implausible: "प्रसव बाद के दिन गलत लगते हैं",
     bp_missing: "BP नहीं नापा", voice_unconfirmed: "बोली गई संख्याएँ पक्की नहीं की गईं", model_flag: "दूसरी जाँच ने डॉक्टर को दिखाने को कहा",
-    trend_bp_jump: "पिछली विज़िट से BP तेज़ी से बढ़ा ({prev_sys}/{prev_dia} → {sys}/{dia})", trend_hb_drop: "हीमोग्लोबिन तेज़ी से गिरा ({prev_hb} → {hb})", high_risk_history: "पिछले गर्भ की जटिलता दर्ज है" },
+    trend_bp_jump: "पिछली विज़िट से BP तेज़ी से बढ़ा ({prev_sys}/{prev_dia} → {sys}/{dia})", trend_hb_drop: "हीमोग्लोबिन तेज़ी से गिरा ({prev_hb} → {hb})", high_risk_history: "पिछले गर्भ की जटिलता दर्ज है",
+    temp_high_fever: "तेज़ बुखार ({temp}°C)", temp_fever: "बुखार ({temp}°C)", temp_hypothermia: "तापमान बहुत कम ({temp}°C)",
+    pulse_critical: "ख़तरनाक नाड़ी दर ({pulse} bpm)", pulse_high: "तेज़ नाड़ी ({pulse} bpm)",
+    spo2_critical: "अति-कम ऑक्सीजन SpO₂ ({spo2}%)", spo2_low: "कम ऑक्सीजन SpO₂ ({spo2}%)",
+    preeclampsia_proteinuria: "ज़्यादा BP/सूजन व यूरिन प्रोटीन {val} (प्रीक्लेम्पसिया संकेत)", urine_protein_high: "यूरिन प्रोटीन अधिक ({val})", urine_protein_watch: "यूरिन प्रोटीन {val}",
+    baby_temp_danger: "शिशु का तापमान असामान्य ({temp}°C)", baby_fast_breathing: "शिशु की साँस बहुत तेज़ ({rr}/मिनट)", baby_jaundice: "शिशु में पीलिया",
+    temp_implausible: "तापमान {temp}°C गलत लगता है", pulse_implausible: "नाड़ी {pulse} गलत लगती है", spo2_implausible: "SpO₂ {spo2}% गलत लगता है",
+    baby_temp_implausible: "शिशु तापमान {temp}°C गलत लगता है", baby_resp_implausible: "शिशु साँस दर {rr} गलत लगती है" },
 };
 
 let lang = (typeof localStorage !== "undefined" && localStorage.getItem("lang")) || "mr";

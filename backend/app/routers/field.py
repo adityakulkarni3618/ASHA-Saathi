@@ -14,7 +14,7 @@ from ..config import get_settings
 from ..db import get_db, iso, utcnow
 from ..deps import require
 from ..integrations import abdm
-from ..models import PHC, Referral, User, Village, Visit, Woman
+from ..models import PHC, Referral, SyncLog, User, Village, Visit, Woman
 from ..risk import ALL_SYMPTOMS, CRITICAL_SYMPTOMS, DANGER_SYMPTOMS, ENGINE_VERSION, MILD_SYMPTOMS
 from ..schemas import AmbulanceTapIn, SyncIn, VoiceParseIn
 from ..security import subject_hash
@@ -83,6 +83,7 @@ def bootstrap(
                 Woman.consent_at >= since_dt,
                 Woman.last_visit_at >= since_dt,
                 Woman.delivery_date >= since_dt,
+                Woman.missed_at >= since_dt,
                 Woman.id.in_(changed_ref_ids),
             )
         )
@@ -141,6 +142,16 @@ def sync(body: SyncIn, user: User = Depends(require("asha")), db: Session = Depe
                 db.commit()
                 results.append({"client_uuid": op.client_uuid, "status": "ok" if created else "duplicate",
                                 "data": {"delivery_date": services.iso(w.delivery_date), "delivery_outcome": w.delivery_outcome, "birth_weight_kg": w.birth_weight_kg}})
+            elif op.op == "update_birth_plan":
+                w, created = services.update_birth_plan(db, user, d)
+                db.commit()
+                results.append({"client_uuid": op.client_uuid, "status": "ok" if created else "duplicate",
+                                "data": {"edd_date": services.iso(w.edd_date), "birth_plan": w.birth_plan or {}}})
+            elif op.op == "log_missed_visit":
+                w, created = services.log_missed_visit(db, user, d)
+                db.commit()
+                results.append({"client_uuid": op.client_uuid, "status": "ok" if created else "duplicate",
+                                "data": {"missed_reason": w.missed_reason, "next_visit_due": services.iso(w.next_visit_due)}})
             else:
                 try:
                     w = services.find_woman(db, user, op.woman_code)
@@ -155,6 +166,19 @@ def sync(body: SyncIn, user: User = Depends(require("asha")), db: Session = Depe
         except OpError as e:
             db.rollback()
             results.append({"client_uuid": op.client_uuid, "status": "error", "error": e.code, "detail": e.message})
+    ok_n = sum(1 for r in results if r["status"] == "ok")
+    dup_n = sum(1 for r in results if r["status"] == "duplicate")
+    err_list = [r for r in results if r["status"] == "error"]
+    if results:
+        db.add(SyncLog(
+            user_id=user.id,
+            total_ops=len(results),
+            ok_ops=ok_n,
+            dup_ops=dup_n,
+            failed_ops=len(err_list),
+            first_error=(err_list[0].get("error") or err_list[0].get("detail") or "")[:120] if err_list else None,
+        ))
+        db.commit()
     services.dispatch_outbox(db)
     return {"results": results}
 
@@ -211,9 +235,20 @@ def risk_rules_summary(user: User = Depends(require("asha", "officer", "admin"))
             "hb_high": "< 7.0",
             "hb_moderate": "7.0 - 9.9",
             "hb_mild": "10.0 - 10.9",
+            "temp_high": ">= 38.5 C or < 35.5 C (watch >= 38.0 C)",
+            "pulse_critical": ">= 120 or < 45 bpm (watch >= 110)",
+            "spo2_critical": "< 92% (high < 95%)",
+            "urine_protein": "+2 or +1 with high BP -> pre-eclampsia flag",
+            "newborn_danger": "resp_rate >= 60/min, temp >= 38.0 or < 35.5 C, or jaundice",
             "levels": {"high": "any high trigger or score >= 50", "watch": "score >= 20"},
         },
     }
+
+
+@router.get("/field/claims")
+def field_claims(days: int = Query(default=30, ge=1, le=365), user: User = Depends(require("asha")), db: Session = Depends(get_db)):
+    """ASHA's personal monthly NHM / HBNC incentive activity ledger summary."""
+    return services.nhm_claims_summary(db, user, days=days)
 
 
 @router.post("/voice/transcribe")

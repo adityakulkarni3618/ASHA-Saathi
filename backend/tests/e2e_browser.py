@@ -84,6 +84,10 @@ def main():
             page.wait_for_selector("dialog.tour-dialog >> text=1 / 4", timeout=5000)
             page.click("dialog.tour-dialog button:has-text('Close')")
             assert page.evaluate("document.getElementById('conn').offsetWidth < 120"), "Online dot badge must stay ultra-compact"
+            assert page.locator(".btn-theme svg path").count() >= 1, "Theme icon SVG paths missing"
+            assert page.locator(".lang-cycle svg path").count() == 1, "Language chevron SVG path missing"
+            assert page.locator(".btn-signout svg path").count() >= 1, "Signout icon SVG paths missing"
+            assert page.locator(".btn-menu svg path").count() == 3, "Hamburger menu three-line SVG paths missing"
             page.set_viewport_size({"width": 360, "height": 780})
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), "ASHA Home must not overflow 360px mobile"
             assert page.evaluate("document.querySelector('header.top').getBoundingClientRect().height <= 60"), "360px header must stay single-row"
@@ -92,6 +96,11 @@ def main():
             page.set_viewport_size({"width": 1280, "height": 720})
             page.click("button.mini-stat-btn:has-text('Attention')")
             page.wait_for_selector(".seg-btn.on:has-text('Attention')")
+            page.click("nav.bottom a[href='#/']")
+            page.wait_for_selector("text=New visit")
+            page.wait_for_selector(".claims-card")
+            page.click("nav.bottom a[href='#/beat']")
+            page.wait_for_selector("text=Today's Village Beat")
             page.click("nav.bottom a[href='#/']")
             page.wait_for_selector("text=New visit")
             page.click("button.btn-theme")
@@ -110,6 +119,8 @@ def main():
 
             # Record high-risk ANC visit using quick-phrase chip + offline dictation box
             page.click("button:has-text('New visit')")
+            page.wait_for_selector(".sym-ico", timeout=5000)
+            assert page.locator(".sym-ico").count() >= 5, "Pictorial symptom icons missing"
             page.click(".voice .chip-toggle:has-text('BP 150/100')")
             page.wait_for_selector("text=BP 150/100")
             page.click("button:has-text('No, speak again')")
@@ -241,13 +252,22 @@ def main():
             opage.click("a[href='#/referred']")
             opage.wait_for_selector("text=KavyaE2E")
             opage.click("button.case-card:has-text('KavyaE2E')")
+            opage.click("button:has-text('En Route')")
+            opage.wait_for_selector("text=Transport stage updated")
             opage.click("button:has-text('Save outcome')")
             opage.wait_for_selector("text=Outcome saved")
+
+            opage.click("a[href='#/fru']")
+            opage.wait_for_selector("text=CHC / FRU Receiving Desk", timeout=10000)
+
+            opage.click("a[href='#/watch']")
+            opage.wait_for_selector("text=ASHA Leave / Village Reassignment", timeout=10000)
 
             opage.click("a[href='#/audit']")
             opage.wait_for_selector("text=Chain verified:", timeout=15000)
 
             opage.click("a[href='#/stats']")
+            opage.wait_for_selector("text=30-Day NHM & HBNC Claim Activity", timeout=10000)
             opage.wait_for_selector("text=PHC & Block Performance", timeout=10000)
             assert opage.locator("svg.trend-chart").count() == 1
             assert opage.locator(".sla-gauge-card").count() == 1
@@ -267,11 +287,15 @@ def main():
             apage.click("button:has-text('लॉग इन'), button:has-text('Sign in')")
             apage.click("a[href='#/simulator']")
             apage.wait_for_selector("text=Basic-Phone Simulator")
+            apage.wait_for_selector("text=WhatsApp Bot Channel")
+            apage.click("button:has-text('Send WhatsApp Message')")
+            apage.wait_for_selector("text=VISIT <CODE>", timeout=5000)
             apage.locator("select").nth(0).select_option("en")
             apage.click("button:has-text('Run IVR (JSON)')")
             apage.wait_for_selector("text=Welcome to ASHA Saathi", timeout=10000)
 
             apage.click("a[href='#/admin']")
+            apage.wait_for_selector("text=Offline Sync Batch Diagnostics", timeout=10000)
             apage.wait_for_selector("text=System Readiness & Adapters", timeout=10000)
             apage.click("button:has-text('Run Live Adapter Probe')")
             apage.wait_for_selector("text=SMS (mock)", timeout=5000)
@@ -300,10 +324,12 @@ def main():
 
             browser.close()
 
-        # 4. Prometheus /metrics endpoint sanity check
+        # 4. Prometheus /metrics & static module Cache-Control sanity check
         with urllib.request.urlopen(f"{BASE}/metrics", timeout=3) as mr:
             mbody = mr.read().decode()
             assert mr.status == 200 and "asha_women_total" in mbody and "KavyaE2E" not in mbody
+        with urllib.request.urlopen(f"{BASE}/js/ui.js", timeout=3) as jsr:
+            assert jsr.headers.get("Cache-Control") == "no-cache", jsr.headers.get("Cache-Control")
 
         print("PLAYWRIGHT_E2E_OK")
     finally:

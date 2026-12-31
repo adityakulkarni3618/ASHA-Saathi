@@ -36,10 +36,13 @@ _NEG_BEFORE = re.compile(r"(?:^|\s)(?:no|not|without|none)\s*$")
 
 READBACK = {
     "en": {"intro": "I heard:", "bp": "BP {s}/{d}", "hb": "Hb {v}", "weeks": "{v} weeks", "age": "age {v}",
+           "temp": "temp {v} C", "pulse": "pulse {v}", "spo2": "SpO2 {v}%",
            "sym": "symptoms: {v}", "none_sym": "no symptoms", "nothing": "I could not hear any values. Please try again."},
     "mr": {"intro": "मी ऐकले:", "bp": "रक्तदाब {s}/{d}", "hb": "हिमोग्लोबिन {v}", "weeks": "{v} आठवडे", "age": "वय {v}",
+           "temp": "तापमान {v} C", "pulse": "नाडी {v}", "spo2": "ऑक्सिजन {v}%",
            "sym": "लक्षणे: {v}", "none_sym": "कोणतीही लक्षणे नाहीत", "nothing": "मला काही ऐकू आले नाही. कृपया पुन्हा सांगा."},
     "hi": {"intro": "मैंने सुना:", "bp": "रक्तचाप {s}/{d}", "hb": "हीमोग्लोबिन {v}", "weeks": "{v} सप्ताह", "age": "उम्र {v}",
+           "temp": "तापमान {v} C", "pulse": "नाड़ी {v}", "spo2": "ऑक्सीजन {v}%",
            "sym": "लक्षण: {v}", "none_sym": "कोई लक्षण नहीं", "nothing": "मुझे कुछ सुनाई नहीं दिया। कृपया दोबारा बोलें।"},
 }
 SYMPTOM_LABELS = {
@@ -135,9 +138,21 @@ def parse(transcript: str, lang: str = "mr") -> dict:
     if weeks is None:
         weeks = _num(r"(?:weeks?|wks?|आठवडे|सप्ताह|हफ्ते)\D{0,6}(\d{1,2})", t, int)
     age = _num(r"(?:age|वय|उम्र)\D{0,6}(\d{2})", t, int)
+    raw_temp = _num(r"(?:temp(?:erature)?|तापमान|ताप|बुखार)\D{0,8}(\d{2,3}(?:\.\d)?)", t)
+    temp_c = None
+    if raw_temp is not None:
+        if 85 <= raw_temp <= 110:
+            temp_c = round((raw_temp - 32.0) * 5.0 / 9.0, 1)
+        elif 34 <= raw_temp <= 43:
+            temp_c = round(raw_temp, 1)
+    raw_pulse = _num(r"(?:pulse|heart rate|नाडी|नाड़ी|धड़कन)\D{0,8}(\d{2,3})", t, int)
+    pulse = raw_pulse if raw_pulse is not None and 35 <= raw_pulse <= 220 else None
+    raw_spo2 = _num(r"(?:spo2|sp02|oxygen|ऑक्सिजन|ऑक्सीजन)\D{0,8}(\d{2,3})", t, int)
+    spo2 = raw_spo2 if raw_spo2 is not None and 50 <= raw_spo2 <= 100 else None
     symptoms = extract_symptoms(transcript)
 
-    fields = {"bp_sys": bp_sys, "bp_dia": bp_dia, "hb": hb, "weeks": weeks, "age": age, "symptoms": symptoms}
+    fields = {"bp_sys": bp_sys, "bp_dia": bp_dia, "hb": hb, "weeks": weeks, "age": age,
+              "temp_c": temp_c, "pulse": pulse, "spo2": spo2, "symptoms": symptoms}
     heard = any(v not in (None, []) for v in fields.values())
     rb = READBACK[lang]
     parts = []
@@ -145,6 +160,12 @@ def parse(transcript: str, lang: str = "mr") -> dict:
         parts.append(rb["bp"].format(s=bp_sys, d=bp_dia))
     if hb is not None:
         parts.append(rb["hb"].format(v=hb))
+    if temp_c is not None:
+        parts.append(rb["temp"].format(v=temp_c))
+    if pulse is not None:
+        parts.append(rb["pulse"].format(v=pulse))
+    if spo2 is not None:
+        parts.append(rb["spo2"].format(v=spo2))
     if weeks is not None:
         parts.append(rb["weeks"].format(v=weeks))
     if age is not None:
