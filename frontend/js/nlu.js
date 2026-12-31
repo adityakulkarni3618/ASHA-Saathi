@@ -25,9 +25,9 @@ const NEG_AFTER = /^\s*(?:नाही|नाहीत|नसून|नहीं
 const NEG_BEFORE = /(?:^|\s)(?:no|not|without|none)\s*$/;
 
 const READBACK = {
-  en: { intro: "I heard:", bp: "BP {s}/{d}", hb: "Hb {v}", weeks: "{v} weeks", age: "age {v}", sym: "symptoms: {v}", none_sym: "no symptoms", nothing: "I could not hear any values. Please try again." },
-  mr: { intro: "मी ऐकले:", bp: "रक्तदाब {s}/{d}", hb: "हिमोग्लोबिन {v}", weeks: "{v} आठवडे", age: "वय {v}", sym: "लक्षणे: {v}", none_sym: "कोणतीही लक्षणे नाहीत", nothing: "मला काही ऐकू आले नाही. कृपया पुन्हा सांगा." },
-  hi: { intro: "मैंने सुना:", bp: "रक्तचाप {s}/{d}", hb: "हीमोग्लोबिन {v}", weeks: "{v} सप्ताह", age: "उम्र {v}", sym: "लक्षण: {v}", none_sym: "कोई लक्षण नहीं", nothing: "मुझे कुछ सुनाई नहीं दिया। कृपया दोबारा बोलें।" },
+  en: { intro: "I heard:", bp: "BP {s}/{d}", hb: "Hb {v}", weeks: "{v} weeks", age: "age {v}", temp: "temp {v} C", pulse: "pulse {v}", spo2: "SpO2 {v}%", sym: "symptoms: {v}", none_sym: "no symptoms", nothing: "I could not hear any values. Please try again." },
+  mr: { intro: "मी ऐकले:", bp: "रक्तदाब {s}/{d}", hb: "हिमोग्लोबिन {v}", weeks: "{v} आठवडे", age: "वय {v}", temp: "तापमान {v} C", pulse: "नाडी {v}", spo2: "ऑक्सिजन {v}%", sym: "लक्षणे: {v}", none_sym: "कोणतीही लक्षणे नाहीत", nothing: "मला काही ऐकू आले नाही. कृपया पुन्हा सांगा." },
+  hi: { intro: "मैंने सुना:", bp: "रक्तचाप {s}/{d}", hb: "हीमोग्लोबिन {v}", weeks: "{v} सप्ताह", age: "उम्र {v}", temp: "तापमान {v} C", pulse: "नाड़ी {v}", spo2: "ऑक्सीजन {v}%", sym: "लक्षण: {v}", none_sym: "कोई लक्षण नहीं", nothing: "मुझे कुछ सुनाई नहीं दिया। कृपया दोबारा बोलें।" },
 };
 
 const SYMPTOM_LABELS = {
@@ -95,14 +95,30 @@ export function parseOffline(transcript, lang = "mr") {
   const weeks = wkM ? Number(wkM[1]) : null;
   const ageM = t.match(/(?:age|वय|उम्र)\D{0,6}(\d{2})/);
   const age = ageM ? Number(ageM[1]) : null;
+  const tempM = t.match(/(?:temp(?:erature)?|तापमान|ताप|बुखार)\D{0,8}(\d{2,3}(?:\.\d)?)/);
+  let temp_c = null;
+  if (tempM) {
+    const rt = Number(tempM[1]);
+    if (rt >= 85 && rt <= 110) temp_c = Math.round(((rt - 32) * 5 / 9) * 10) / 10;
+    else if (rt >= 34 && rt <= 43) temp_c = Math.round(rt * 10) / 10;
+  }
+  const pulseM = t.match(/(?:pulse|heart rate|नाडी|नाड़ी|धड़कन)\D{0,8}(\d{2,3})/);
+  const pulseVal = pulseM ? Number(pulseM[1]) : null;
+  const pulse = pulseVal !== null && pulseVal >= 35 && pulseVal <= 220 ? pulseVal : null;
+  const spo2M = t.match(/(?:spo2|sp02|oxygen|ऑक्सिजन|ऑक्सीजन)\D{0,8}(\d{2,3})/);
+  const spo2Val = spo2M ? Number(spo2M[1]) : null;
+  const spo2 = spo2Val !== null && spo2Val >= 50 && spo2Val <= 100 ? spo2Val : null;
   const symptoms = extractSymptoms(transcript);
 
-  const fields = { bp_sys, bp_dia, hb, weeks, age, symptoms };
-  const heard = bp_sys !== null || hb !== null || weeks !== null || age !== null || symptoms.length > 0;
+  const fields = { bp_sys, bp_dia, hb, weeks, age, temp_c, pulse, spo2, symptoms };
+  const heard = bp_sys !== null || hb !== null || weeks !== null || age !== null || temp_c !== null || pulse !== null || spo2 !== null || symptoms.length > 0;
   const rb = READBACK[l];
   const parts = [];
   if (bp_sys !== null) parts.push(rb.bp.replace("{s}", bp_sys).replace("{d}", bp_dia));
   if (hb !== null) parts.push(rb.hb.replace("{v}", hb));
+  if (temp_c !== null) parts.push(rb.temp.replace("{v}", temp_c));
+  if (pulse !== null) parts.push(rb.pulse.replace("{v}", pulse));
+  if (spo2 !== null) parts.push(rb.spo2.replace("{v}", spo2));
   if (weeks !== null) parts.push(rb.weeks.replace("{v}", weeks));
   if (age !== null) parts.push(rb.age.replace("{v}", age));
   parts.push(symptoms.length ? rb.sym.replace("{v}", symptoms.map((s) => SYMPTOM_LABELS[l][s]).join(", ")) : rb.none_sym);
