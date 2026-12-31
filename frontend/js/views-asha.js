@@ -1,13 +1,97 @@
 import { api, getSession } from "./api.js";
 import { LANGS, getLang, t, tIn, symptomName, SPEECH_LANG } from "./i18n.js";
 import { womenAll, womanGet, queueAll, kvGet } from "./db.js";
-import { state, registerWoman, recordVisit, recordDelivery, withdrawWoman, syncNow, retryFailed, dismissItem, prettyCode, refreshFromServer } from "./sync.js";
+import { state, registerWoman, recordVisit, recordDelivery, updateBirthPlan, logMissedVisit, withdrawWoman, syncNow, retryFailed, dismissItem, prettyCode, refreshFromServer } from "./sync.js";
 import { h, field, riskTile, riskDot, reasonList, toast, confirmDialog, fmtDate, fmtAgo, codeBarcode, speakBtn, scanQrDialog, canScanQr, clear, initTabGlide, carePulse, withProgress, vitalsSparkline, uiIcon } from "./ui.js?v=33";
 import { ALL_SYMPTOMS } from "./risk.js";
 import { parseOffline } from "./nlu.js";
 import { openGuidedTour } from "./tour.js";
 
 const CRITICAL_FIRST = ["convulsions", "unconscious", "vaginal_bleeding", "heavy_postpartum_bleeding", "newborn_danger", "severe_headache", "blurred_vision", "severe_abdominal_pain", "reduced_fetal_movement", "leaking_fluid", "breathlessness", "high_fever_chills", "foul_discharge", "labour_pain", "swelling", "fever", "severe_vomiting"];
+const SYM_ICON = {
+  convulsions: "alert", unconscious: "alert", vaginal_bleeding: "bleed", heavy_postpartum_bleeding: "bleed",
+  newborn_danger: "baby", severe_headache: "alert", blurred_vision: "eye", severe_abdominal_pain: "alert",
+  reduced_fetal_movement: "baby", leaking_fluid: "bleed", breathlessness: "heartPulse",
+  high_fever_chills: "thermometer", foul_discharge: "alert", labour_pain: "heartPulse",
+  swelling: "alert", fever: "thermometer", severe_vomiting: "alert",
+};
+const symChipContent = (s) => {
+  const ico = uiIcon(SYM_ICON[s] || "alert");
+  ico.setAttribute("class", "sym-ico");
+  return [ico, symptomName(s)];
+};
+async function compressPhoto(file) {
+  const dataUrl = await new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => res(r.result);
+    r.onerror = () => rej(new Error("read failed"));
+    r.readAsDataURL(file);
+  });
+  const img = await new Promise((res, rej) => {
+    const i = new Image();
+    i.onload = () => res(i);
+    i.onerror = () => rej(new Error("bad image"));
+    i.src = dataUrl;
+  });
+  const maxW = 640;
+  const scale = img.width > maxW ? maxW / img.width : 1;
+  const c = document.createElement("canvas");
+  c.width = Math.max(1, Math.round(img.width * scale));
+  c.height = Math.max(1, Math.round(img.height * scale));
+  c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+  let out = c.toDataURL("image/jpeg", 0.62);
+  if (out.length > 200000) out = c.toDataURL("image/jpeg", 0.4);
+  return out;
+}
+function openMissedDialog(w, onDone) {
+  const rSel = h("select", { class: "input" },
+    ["maika", "hospitalized", "refused", "unavailable"].map((k) => h("option", { value: k }, t("mr_" + k))));
+  const dIn = h("input", { class: "input", type: "date", value: new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10), min: new Date().toISOString().slice(0, 10) });
+  const dlg = h("dialog", { class: "dialog" },
+    h("h2", null, t("missed_title")),
+    h("p", { class: "muted small" }, `${w.display_name} (${prettyCode(w.code)})`),
+    field(t("missed_reason"), rSel),
+    field(t("next_due_date"), dIn),
+    h("div", { class: "row" },
+      h("button", { type: "button", class: "btn btn-quiet", onclick: () => dlg.close() }, t("cancel")),
+      h("button", { type: "button", class: "btn btn-primary", onclick: async () => {
+        await logMissedVisit(w.code, {
+          missed_reason: rSel.value,
+          next_visit_due: dIn.value ? new Date(dIn.value + "T08:00:00Z").toISOString() : null,
+        });
+        dlg.close();
+        toast(t("missed_saved"), "ok");
+        onDone();
+      } }, t("save"))));
+  dlg.addEventListener("close", () => dlg.remove());
+  document.body.append(dlg);
+  dlg.showModal();
+}
+function localClaimsSummary(women) {
+  const since = Date.now() - 30 * 86400000;
+  let ancVisits = 0, pncVisits = 0, deliveries = 0, timelyArr = 0, anc4 = 0;
+  for (const w of women) {
+    const visits = w.visits || [];
+    const ancTotal = visits.filter((v) => v.visit_type !== "pnc").length;
+    if (ancTotal >= 4 && w.last_visit_at && new Date(w.last_visit_at).getTime() >= since) anc4++;
+    if (w.delivery_date && new Date(w.delivery_date).getTime() >= since) deliveries++;
+    for (const v of visits) {
+      if (v.visit_date && new Date(v.visit_date).getTime() >= since) {
+        if (v.visit_type === "pnc") pncVisits++;
+        else ancVisits++;
+        if (["arrived", "treated_phc", "referred_fru", "delivered"].includes(v.referral?.outcome)) timelyArr++;
+      }
+    }
+  }
+  return {
+    anc_visits: ancVisits,
+    anc4_completed_cohorts: anc4,
+    hbnc_pnc_visits: pncVisits,
+    deliveries_recorded: deliveries,
+    referrals_arrived: timelyArr,
+    estimated_incentive_inr: anc4 * 300 + pncVisits * 250 + deliveries * 600 + timelyArr * 150,
+  };
+}
 const rank = (w) => (w.last_level === "high" ? 0 : w.last_uncertain ? 1 : w.last_level === "watch" ? 2 : 3);
 const statusLabel = (w) => (w.local && w.status === "Registered" ? t("st_local") : t("st_" + w.status));
 const needsAttention = (w) => w.last_level === "high" || w.last_level === "watch" || w.last_uncertain;
@@ -109,6 +193,19 @@ export async function home(ctx) {
     .slice(0, 5);
   const due = women.filter((w) => isDue(w) && !needsAttention(w));
   const totalDue = women.filter(isDue).length;
+  const claims = localClaimsSummary(women);
+  const claimsCard = h("div", { class: "card claims-card" },
+    h("div", { class: "facility-head" },
+      h("strong", null, "📋 " + t("claims_title")),
+      h("span", { class: "chip ok" }, t("claims_est", { n: claims.estimated_incentive_inr }))),
+    h("div", { class: "chips" },
+      h("span", { class: "chip" }, `${t("claims_anc")}: ${claims.anc_visits}`),
+      h("span", { class: "chip" }, `${t("claims_anc4")}: ${claims.anc4_completed_cohorts}`),
+      h("span", { class: "chip" }, `${t("claims_pnc")}: ${claims.hbnc_pnc_visits}`),
+      h("span", { class: "chip" }, `${t("claims_del")}: ${claims.deliveries_recorded}`),
+      h("span", { class: "chip" }, `${t("claims_ref")}: ${claims.referrals_arrived}`)),
+    h("p", { class: "muted small", style: "margin:0" }, t("claims_note")));
+
   return h("section", { class: "page" },
     h("div", { class: "row", style: "justify-content:space-between;align-items:center" },
       h("h1", null, t("hello", { name: ctx.user.full_name })),
@@ -123,7 +220,9 @@ export async function home(ctx) {
       h("button", { class: "btn btn-primary btn-xl", onclick: () => ctx.go("/visit") }, t("new_visit")),
       h("button", { class: "btn btn-secondary btn-xl", onclick: () => ctx.go("/register") }, t("register_woman"))),
     planner.length ? [
-      h("h2", null, t("due_week_title")),
+      h("div", { class: "row", style: "justify-content:space-between;align-items:center;margin-top:1.1rem" },
+        h("h2", { style: "margin:0" }, t("due_week_title")),
+        h("button", { type: "button", class: "btn btn-quiet", onclick: () => ctx.go("/beat") }, "🗺️ " + t("nav_beat"))),
       h("div", { class: "stack" }, planner.map((w) => {
         const od = overdueDays(w);
         const du = daysUntilDue(w);
@@ -132,9 +231,10 @@ export async function home(ctx) {
         return h("div", { class: "card planner-row" },
           h("div", { class: "woman-main" },
             h("strong", null, w.display_name),
-            h("span", { class: "muted small" }, [ms, w.village].filter(Boolean).join(" · ") || prettyCode(w.code))),
+            h("span", { class: "muted small" }, [ms, w.village, w.missed_reason ? t("missed_chip", { r: t("mr_" + w.missed_reason) }) : null].filter(Boolean).join(" · ") || prettyCode(w.code))),
           h("div", { class: "woman-side" },
             h("span", { class: "chip" + (od > 0 ? " chip-due" : "") }, badge),
+            h("button", { type: "button", class: "btn btn-quiet", style: "min-height:40px;padding:.3rem .65rem", onclick: () => openMissedDialog(w, () => ctx.render()) }, t("reschedule_btn")),
             h("button", { type: "button", class: "btn btn-secondary", style: "min-height:40px;padding:.3rem .85rem", onclick: () => ctx.go("/visit/" + w.code) }, t("start_visit_short"))));
       })),
     ] : null,
@@ -148,9 +248,40 @@ export async function home(ctx) {
         h("span", { class: "chip" }, t(ref.status)));
     }))] : null,
     due.length ? [h("h2", null, t("due_revisits")), h("div", { class: "stack" }, due.map((w) => womanCard(w, ctx)))] : null,
+    claimsCard,
     facilityDirectoryCard(phcInfo),
     h("p", { class: "muted small" }, t("women_count", { n: women.length })),
     h("button", { type: "button", class: "btn btn-secondary btn-xl", onclick: () => ctx.go("/status") }, t("check_status_link")));
+}
+
+export async function beatView(ctx) {
+  const women = (await womenAll()).filter((w) => isDueWithinDays(w, 7))
+    .sort((a, b) => rank(a) - rank(b) || new Date(a.next_visit_due).getTime() - new Date(b.next_visit_due).getTime());
+  const byVillage = new Map();
+  for (const w of women) {
+    const key = w.village || "Other";
+    if (!byVillage.has(key)) byVillage.set(key, []);
+    byVillage.get(key).push(w);
+  }
+  return h("section", { class: "page" },
+    h("button", { type: "button", class: "btn btn-quiet", onclick: () => ctx.go("/") }, "‹ " + t("back")),
+    h("h1", null, "🗺️ " + t("beat_title")),
+    h("p", { class: "muted" }, t("beat_hint")),
+    !women.length ? h("p", { class: "empty" }, t("beat_empty")) : [...byVillage.entries()].map(([vil, rows]) =>
+      h("div", { class: "beat-group" },
+        h("div", { class: "beat-head" }, h("span", null, vil), h("span", { class: "chip" }, rows.length)),
+        rows.map((w) => {
+          const od = overdueDays(w);
+          const ms = milestoneBadge(w);
+          return h("div", { class: "card planner-row" },
+            h("div", { class: "woman-main" },
+              h("strong", null, w.display_name),
+              h("span", { class: "muted small" }, [ms, w.missed_reason ? t("missed_chip", { r: t("mr_" + w.missed_reason) }) : null, prettyCode(w.code)].filter(Boolean).join(" · "))),
+            h("div", { class: "woman-side" },
+              h("span", { class: "chip" + (od > 0 ? " chip-due" : "") }, od > 0 ? t("overdue_d", { n: od }) : t("due_today")),
+              h("button", { type: "button", class: "btn btn-quiet", style: "min-height:40px;padding:.3rem .65rem", onclick: () => openMissedDialog(w, () => ctx.render()) }, t("reschedule_btn")),
+              h("button", { type: "button", class: "btn btn-secondary", style: "min-height:40px;padding:.3rem .85rem", onclick: () => ctx.go("/visit/" + w.code) }, t("start_visit_short"))));
+        }))));
 }
 
 // ----------------------------------------------------------------------------------------- women
@@ -195,7 +326,35 @@ export async function womanDetail(ctx, code) {
   const last = w.visits[0];
   const ref = last?.referral;
   const canMarkArrived = ref && ref.status === "approved" && (!ref.outcome || ref.outcome === "awaiting_arrival");
-  const eddIso = last?.weeks && last.visit_date ? new Date(new Date(last.visit_date).getTime() + (40 - last.weeks) * 7 * 86400000).toISOString() : null;
+  const eddIso = w.edd_date || (last?.weeks && last.visit_date ? new Date(new Date(last.visit_date).getTime() + (40 - last.weeks) * 7 * 86400000).toISOString() : null);
+  const bp = w.birth_plan || {};
+  const openBirthPlan = () => {
+    const facIn = h("input", { class: "input", value: bp.facility || "", placeholder: "PHC / District Hospital" });
+    const eddIn = h("input", { class: "input", type: "date", value: eddIso ? eddIso.slice(0, 10) : "" });
+    let trReady = !!bp.transport_ready, bDonor = !!bp.blood_donor, mcpReady = !!bp.mcp_card_ready;
+    const dlg = h("dialog", { class: "dialog" },
+      h("h2", null, t("birth_plan_title")),
+      field(t("edd_est", { d: "" }).replace(":", "").trim(), eddIn),
+      field(t("bp_facility"), facIn),
+      h("label", { class: "choice" }, h("input", { type: "checkbox", checked: trReady, onchange: (e) => (trReady = e.target.checked) }), t("bp_transport")),
+      h("label", { class: "choice" }, h("input", { type: "checkbox", checked: bDonor, onchange: (e) => (bDonor = e.target.checked) }), t("bp_blood")),
+      h("label", { class: "choice" }, h("input", { type: "checkbox", checked: mcpReady, onchange: (e) => (mcpReady = e.target.checked) }), t("bp_mcp")),
+      h("div", { class: "row" },
+        h("button", { type: "button", class: "btn btn-quiet", onclick: () => dlg.close() }, t("cancel")),
+        h("button", { type: "button", class: "btn btn-primary", onclick: async () => {
+          await updateBirthPlan(w.code, {
+            edd_date: eddIn.value ? new Date(eddIn.value + "T08:00:00Z").toISOString() : null,
+            birth_plan: { facility: facIn.value.trim(), transport_ready: trReady, blood_donor: bDonor, mcp_card_ready: mcpReady },
+          });
+          dlg.close();
+          toast(t("birth_plan_saved"), "ok");
+          ctx.render();
+        } }, t("save"))));
+    dlg.addEventListener("close", () => dlg.remove());
+    document.body.append(dlg);
+    dlg.showModal();
+  };
+  const showTransport = ref && ref.status !== "rejected" && (ref.status === "approved" || last?.risk?.critical);
   return h("section", { class: "page" },
     h("button", { class: "btn btn-quiet no-print", onclick: () => ctx.go("/women") }, "‹ " + t("back")),
     h("h1", null, w.display_name),
@@ -208,15 +367,42 @@ export async function womanDetail(ctx, code) {
         h("span", { class: "chip" }, statusLabel(w)),
         eddIso ? h("span", { class: "chip" }, t("edd_est", { d: fmtDate(eddIso) })) : null,
         w.next_visit_due ? h("span", { class: "chip" }, t("next_visit_on", { d: fmtDate(w.next_visit_due) })) : null,
+        w.missed_reason ? h("span", { class: "chip chip-due" }, t("missed_chip", { r: t("mr_" + w.missed_reason) })) : null,
         w.td_status && w.td_status !== "none" ? h("span", { class: "chip" }, t("td_chip", { v: t("td_" + w.td_status) })) : null,
         w.ifa_tablets ? h("span", { class: "chip" }, t("ifa_total", { n: w.ifa_tablets })) : null,
         w.birth_doses?.length ? h("span", { class: "chip" }, t("birth_chip", { v: w.birth_doses.map((d) => t("dose_" + d)).join(", ") })) : null,
         w.delivery_date ? h("span", { class: "chip" }, t("delivered_chip", { d: fmtDate(w.delivery_date) })) : null,
         w.birth_weight_kg != null ? h("span", { class: "chip" + (w.birth_weight_kg < 2.5 ? " chip-due" : "") }, t(w.birth_weight_kg < 2.5 ? "lbw_chip" : "wt_chip", { w: w.birth_weight_kg })) : null,
         ref?.external_ref ? h("span", { class: "chip" }, t("referral_pass", { ref: ref.external_ref })) : null,
-        ref?.outcome ? h("span", { class: "chip" }, t("outcome_" + ref.outcome)) : null)),
+        ref?.outcome ? h("span", { class: "chip" }, t("outcome_" + ref.outcome)) : null,
+        ref?.transport_status && ref.transport_status !== "none" ? h("span", { class: "chip ok" }, t("tr_" + ref.transport_status)) : null)),
+    !w.delivery_date ? h("div", { class: "card no-print", style: "flex-direction:column;align-items:stretch;gap:.4rem" },
+      h("div", { class: "facility-head" },
+        h("strong", null, "🏥 " + t("birth_plan_title")),
+        h("button", { type: "button", class: "btn btn-quiet", style: "min-height:36px;padding:.2rem .7rem", onclick: openBirthPlan }, t("edit") || "Edit")),
+      bp.facility ? h("p", { class: "muted small", style: "margin:0" }, `${t("bp_facility")}: ${bp.facility}`) : null,
+      h("div", { class: "plan-grid small" },
+        h("span", { class: "chip" + (bp.transport_ready ? " ok" : "") }, (bp.transport_ready ? "✓ " : "○ ") + t("bp_transport")),
+        h("span", { class: "chip" + (bp.blood_donor ? " ok" : "") }, (bp.blood_donor ? "✓ " : "○ ") + t("bp_blood")),
+        h("span", { class: "chip" + (bp.mcp_card_ready ? " ok" : "") }, (bp.mcp_card_ready ? "✓ " : "○ ") + t("bp_mcp")))) : null,
     ref?.decision_note ? h("p", { class: "note" }, ref.decision_note) : null,
     last ? [riskTile(last.risk, { big: true }), h("p", { class: "advice" }, t("adv_" + last.risk.advice)), reasonList(last.risk.reasons)] : h("p", { class: "empty" }, t("never_visited")),
+    showTransport && state.online ? h("div", { class: "card no-print", style: "flex-direction:column;align-items:stretch;gap:.35rem" },
+      h("strong", null, "🚑 " + t("transport_title")),
+      h("div", { class: "transport-bar" }, ["requested", "assigned", "en_route", "arrived"].map((st) =>
+        h("button", {
+          type: "button",
+          class: "chip-toggle",
+          "aria-pressed": ref.transport_status === st ? "true" : "false",
+          onclick: async () => {
+            try {
+              await api(`/api/referrals/${ref.id}/transport`, { method: "POST", body: { transport_status: st, ambulance_ref: ref.ambulance_ref || "" } });
+              toast(t("tr_updated"), "ok");
+              await refreshFromServer();
+              ctx.render();
+            } catch (err) { toast(err.message || t("error_generic"), "err"); }
+          },
+        }, t("tr_" + st))))) : null,
     canMarkArrived ? h("button", { class: "btn btn-secondary no-print", onclick: (e) => withProgress(e.currentTarget, async () => {
       try {
         await api(`/api/referrals/${ref.id}/outcome`, { method: "POST", body: { outcome: "arrived", note: "Marked by ASHA" } });
@@ -229,6 +415,7 @@ export async function womanDetail(ctx, code) {
     }) }, t("mark_arrived")) : null,
     h("div", { class: "row no-print" },
       h("button", { class: "btn btn-primary btn-xl", onclick: () => ctx.go("/visit/" + w.code) }, t("new_visit")),
+      h("button", { type: "button", class: "btn btn-quiet", onclick: () => openMissedDialog(w, () => ctx.render()) }, t("reschedule_btn")),
       last ? h("button", { type: "button", class: "btn btn-secondary btn-slip", onclick: async () => {
         const cachedPhc = (await kvGet("phcInfo").catch(() => null)) || ctx.user?.phc || null;
         openReferralSlipDialog({ woman: w, visit: last, referral: ref, phc: cachedPhc });
@@ -269,7 +456,17 @@ export async function womanDetail(ctx, code) {
     h("div", { class: "stack" }, w.visits.map((v) => h("div", { class: "card visit-row" },
       riskDot(v.risk.level, v.risk.uncertain),
       h("span", null, fmtDate(v.visit_date) + (v.visit_type === "pnc" ? ` · ${t("pnc_days_short", { n: v.postpartum_days ?? "?" })}` : v.weeks ? ` · ${t("weeks_short", { n: v.weeks })}` : "")),
-      h("span", { class: "muted" }, [v.bp_sys ? `BP ${v.bp_sys}/${v.bp_dia}` : null, v.hb ? `Hb ${v.hb}` : null, v.symptoms?.length ? v.symptoms.map((s) => symptomName(s)).join(", ") : null, v.notes || null].filter(Boolean).join(" · ")),
+      h("span", { class: "muted" }, [
+        v.bp_sys ? `BP ${v.bp_sys}/${v.bp_dia}` : null,
+        v.hb ? `Hb ${v.hb}` : null,
+        v.temp_c ? `${v.temp_c}°C` : null,
+        v.pulse ? `HR ${v.pulse}` : null,
+        v.spo2 ? `SpO2 ${v.spo2}%` : null,
+        v.urine_protein && v.urine_protein !== "nil" ? `Prot ${v.urine_protein}` : null,
+        v.symptoms?.length ? v.symptoms.map((s) => symptomName(s)).join(", ") : null,
+        v.notes || null,
+      ].filter(Boolean).join(" · ")),
+      v.attachment_b64 ? h("img", { class: "attach-thumb", src: v.attachment_b64, alt: "MCP/Lab" }) : null,
       h("span", { class: "chip" }, (v.entered_via ? v.entered_via + " · " : "") + (v.state === "queued" ? t("queued_state") : t("sent_state")))))),
     h("button", { class: "btn btn-danger-quiet no-print", onclick: async () => {
       if (await confirmDialog({ title: t("withdraw_title"), body: t("withdraw_body"), confirmLabel: t("withdraw_confirm"), danger: true, holdMs: 900 })) {
@@ -465,13 +662,35 @@ export async function visitForm(ctx, preset) {
   updatePrev();
   const num = (name, min, max, step) => h("input", { class: "input num", type: "number", inputmode: step ? "decimal" : "numeric", min, max, step, name, "aria-label": name });
   const weeks = num("weeks", 1, 45), pncDays = num("postpartum_days", 0, 42), sys = num("sys", 50, 300), dia = num("dia", 30, 200), hb = num("hb", 3, 18, "0.1");
+  const tempIn = num("temp_c", 34, 43, "0.1"), pulseIn = num("pulse", 35, 220), spo2In = num("spo2", 50, 100);
+  const uprotSel = h("select", { class: "input", name: "urine_protein", "aria-label": t("urine_protein") },
+    [["", "uprot_none"], ["nil", "uprot_nil"], ["trace", "uprot_trace"], ["+1", "uprot_p1"], ["+2", "uprot_p2"]].map(([k, lbl]) => h("option", { value: k }, t(lbl))));
+  const babyTempIn = num("baby_temp_c", 32, 42, "0.1"), babyRespIn = num("baby_resp_rate", 15, 120);
+  let kmcStarted = false, jaundiceSeen = false;
+  let attachData = null;
+  const attachPreview = h("div", { class: "stack" });
+  const photoIn = h("input", { type: "file", accept: "image/*", capture: "environment", class: "input", onchange: async (e) => {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    try {
+      attachData = await compressPhoto(f);
+      clear(attachPreview).append(
+        h("span", { class: "ok small" }, t("attach_ready")),
+        h("img", { class: "attach-thumb", src: attachData, alt: "MCP card" }),
+        h("button", { type: "button", class: "btn btn-quiet", onclick: () => { attachData = null; photoIn.value = ""; clear(attachPreview); } }, t("attach_remove")));
+    } catch { toast(t("error_generic"), "err"); }
+  } });
   const lmp = h("input", { class: "input", type: "date", max: new Date().toISOString().slice(0, 10), "aria-label": t("lmp_date"), oninput: () => {
     if (!lmp.value) return;
     const diffW = Math.floor((Date.now() - new Date(lmp.value).getTime()) / (7 * 86400000));
     if (diffW >= 1 && diffW <= 45) weeks.value = String(diffW);
   } });
   const ancWrap = h("div", null, field(t("lmp_date"), lmp, t("lmp_hint")), field(t("weeks"), weeks));
-  const pncWrap = h("div", { hidden: true }, field(t("pnc_days"), pncDays));
+  const pncWrap = h("div", { hidden: true },
+    field(t("pnc_days"), pncDays),
+    h("div", { class: "pair" }, field(t("baby_temp"), babyTempIn), field(t("baby_resp"), babyRespIn)),
+    h("label", { class: "choice" }, h("input", { type: "checkbox", onchange: (e) => (kmcStarted = e.target.checked) }), t("kmc_started")),
+    h("label", { class: "choice" }, h("input", { type: "checkbox", onchange: (e) => (jaundiceSeen = e.target.checked) }), t("jaundice_seen")));
   const ifaIn = num("ifa_given", 0, 360);
   const tdSel = h("select", { class: "input", name: "td_dose" },
     [["", "td_none"], ["td1", "td_td1"], ["td2", "td_td2"], ["booster", "td_booster"]].map(([k, lbl]) => h("option", { value: k }, t(lbl))));
@@ -512,12 +731,15 @@ export async function visitForm(ctx, preset) {
   const err = h("p", { class: "error", role: "alert" });
   const chips = h("div", { class: "chips" }, CRITICAL_FIRST.filter((s) => ALL_SYMPTOMS.includes(s)).map((s) =>
     h("button", { type: "button", class: "chip-toggle", "aria-pressed": "false", onclick: (e) => {
-      chosen.has(s) ? chosen.delete(s) : chosen.add(s); e.currentTarget.setAttribute("aria-pressed", chosen.has(s)); } }, symptomName(s))));
+      chosen.has(s) ? chosen.delete(s) : chosen.add(s); e.currentTarget.setAttribute("aria-pressed", chosen.has(s)); } }, ...symChipContent(s))));
   const apply = (f) => {
     via = "voice";
     if (f.weeks != null) weeks.value = f.weeks;
     if (f.bp_sys != null) { sys.value = f.bp_sys; dia.value = f.bp_dia; }
     if (f.hb != null) hb.value = f.hb;
+    if (f.temp_c != null) tempIn.value = f.temp_c;
+    if (f.pulse != null) pulseIn.value = f.pulse;
+    if (f.spo2 != null) spo2In.value = f.spo2;
     chosen.clear(); chips.querySelectorAll("button").forEach((b, i) => { const code = CRITICAL_FIRST.filter((s) => ALL_SYMPTOMS.includes(s))[i]; const on = f.symptoms.includes(code); if (on) chosen.add(code); b.setAttribute("aria-pressed", on); });
   };
   const val = (el) => (el.value === "" ? null : Number(el.value));
@@ -528,6 +750,11 @@ export async function visitForm(ctx, preset) {
     ancWrap, pncWrap,
     h("fieldset", { class: "fieldset" }, h("legend", null, t("bp")), h("div", { class: "pair" }, field(t("sys"), sys), h("span", { class: "slash" }, "/"), field(t("dia"), dia)), h("span", { class: "hint" }, t("bp_guide"))),
     field(t("hb"), hb, t("hb_hint")),
+    h("details", { class: "fieldset" },
+      h("summary", { class: "btn-summary" }, t("vitals_extra_title")),
+      field(t("temp_c"), tempIn, t("temp_hint")),
+      h("div", { class: "pair" }, field(t("pulse_bpm"), pulseIn, t("pulse_hint")), field(t("spo2_pct"), spo2In, t("spo2_hint"))),
+      field(t("urine_protein"), uprotSel)),
     h("fieldset", { class: "fieldset" }, h("legend", null, t("symptoms")), chips),
     h("details", { class: "fieldset" },
       h("summary", { class: "btn-summary" }, t("prev_title")),
@@ -535,6 +762,8 @@ export async function visitForm(ctx, preset) {
       h("label", { class: "choice" }, h("input", { type: "checkbox", onchange: (e) => (calcGiven = e.target.checked) }), t("calcium_given")),
       field(t("td_dose"), tdSel),
       birthWrap),
+    field(t("attach_photo"), photoIn, t("attach_hint")),
+    attachPreview,
     field(t("visit_notes"), notesIn),
     h("label", { class: "choice" }, h("input", { type: "checkbox", onchange: (e) => (assisted = e.target.checked) }), t("assisted_visit")),
     err,
@@ -546,12 +775,18 @@ export async function visitForm(ctx, preset) {
         weeks: visitType === "anc" ? val(weeks) : null,
         postpartum_days: visitType === "pnc" ? val(pncDays) : null,
         bp_sys: val(sys), bp_dia: val(dia), hb: val(hb),
+        temp_c: val(tempIn), pulse: val(pulseIn), spo2: val(spo2In), urine_protein: uprotSel.value || null,
+        baby_temp_c: visitType === "pnc" ? val(babyTempIn) : null,
+        baby_resp_rate: visitType === "pnc" ? val(babyRespIn) : null,
+        kmc_started: visitType === "pnc" ? kmcStarted : false,
+        jaundice_seen: visitType === "pnc" ? jaundiceSeen : false,
+        attachment_b64: attachData,
         ifa_given: val(ifaIn), calcium_given: calcGiven, td_dose: tdSel.value || null,
         birth_doses_given: visitType === "pnc" ? [...birthChosen] : [],
         notes: notesIn.value.trim(),
       };
       if ((v.bp_sys === null) !== (v.bp_dia === null)) { err.textContent = t("v_bp"); return; }
-      if (!inRange(v.weeks, 1, 45) || !inRange(v.postpartum_days, 0, 42) || !inRange(v.bp_sys, 50, 300) || !inRange(v.bp_dia, 30, 200) || !inRange(v.hb, 3, 18) || !inRange(v.ifa_given, 0, 360) || (v.bp_sys !== null && v.bp_dia >= v.bp_sys)) { err.textContent = t("v_range"); return; }
+      if (!inRange(v.weeks, 1, 45) || !inRange(v.postpartum_days, 0, 42) || !inRange(v.bp_sys, 50, 300) || !inRange(v.bp_dia, 30, 200) || !inRange(v.hb, 3, 18) || !inRange(v.temp_c, 34, 43) || !inRange(v.pulse, 35, 220) || !inRange(v.spo2, 50, 100) || !inRange(v.baby_temp_c, 32, 42) || !inRange(v.baby_resp_rate, 15, 120) || !inRange(v.ifa_given, 0, 360) || (v.bp_sys !== null && v.bp_dia >= v.bp_sys)) { err.textContent = t("v_range"); return; }
       const { op, risk } = await recordVisit(sel.value, { ...v, symptoms: [...chosen], entered_via: via, readback_confirmed: true, assisted });
       ctx.lastResult = { code: sel.value, id: op.client_uuid, risk };
       if (navigator.onLine) await Promise.race([syncNow(), new Promise((r) => setTimeout(r, 2500))]);
@@ -596,7 +831,7 @@ export async function result(ctx) {
 export async function syncPage(ctx) {
   const q = await queueAll();
   const hasFailed = q.some((i) => i.status === "failed");
-  const describe = (i) => (i.op.op === "create_woman" ? `${t("register_woman")}: ${i.op.display_name}` : i.op.op === "create_visit" ? `${t("new_visit")}: ${prettyCode(i.op.woman_code)}` : i.op.op === "record_delivery" ? `${t("rec_delivery")}: ${prettyCode(i.op.woman_code)}` : `${t("withdraw")}: ${prettyCode(i.op.woman_code)}`);
+  const describe = (i) => (i.op.op === "create_woman" ? `${t("register_woman")}: ${i.op.display_name}` : i.op.op === "create_visit" ? `${t("new_visit")}: ${prettyCode(i.op.woman_code)}` : i.op.op === "record_delivery" ? `${t("rec_delivery")}: ${prettyCode(i.op.woman_code)}` : i.op.op === "update_birth_plan" ? `${t("birth_plan_title")}: ${prettyCode(i.op.woman_code)}` : i.op.op === "log_missed_visit" ? `${t("reschedule_btn")}: ${prettyCode(i.op.woman_code)}` : `${t("withdraw")}: ${prettyCode(i.op.woman_code)}`);
   return h("section", { class: "page" },
     h("button", { type: "button", class: "btn btn-quiet", onclick: () => ctx.go("/") }, "‹ " + t("back")),
     h("h1", null, t("sync_title")),

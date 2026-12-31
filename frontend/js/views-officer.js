@@ -87,6 +87,13 @@ const OUTCOME_LABELS = {
   delivered: "Delivered",
   lost_to_followup: "Lost to follow-up",
 };
+const TRANSPORT_LABELS = {
+  none: "Not requested",
+  requested: "108 Requested",
+  assigned: "Ambulance Assigned",
+  en_route: "En Route",
+  arrived: "Arrived at Hospital",
+};
 
 function liveMinutesLeft(c) {
   if (!c.due_at) return c.minutes_left;
@@ -131,6 +138,14 @@ function readings(v) {
   ].filter(Boolean);
   const rows = [["Visit type", v.visit_type === "pnc" ? "PNC (Postnatal)" : "ANC (Pregnancy)"], stage, ["Blood pressure", v.bp_sys ? `${v.bp_sys}/${v.bp_dia}` : "not measured"], ["Haemoglobin", v.hb ?? "not measured"],
     ["Danger signs", v.symptoms.length ? v.symptoms.map((s) => symptomName(s, "en")).join(", ") : "none"]];
+  if (v.temp_c != null) rows.push(["Temperature", `${v.temp_c} °C`]);
+  if (v.pulse != null) rows.push(["Pulse", `${v.pulse} bpm`]);
+  if (v.spo2 != null) rows.push(["SpO₂", `${v.spo2}%`]);
+  if (v.urine_protein) rows.push(["Urine protein", v.urine_protein]);
+  if (v.visit_type === "pnc" && (v.baby_temp_c != null || v.baby_resp_rate != null || v.kmc_started || v.jaundice_seen)) {
+    const nb = [v.baby_temp_c != null ? `Temp ${v.baby_temp_c}°C` : null, v.baby_resp_rate != null ? `RR ${v.baby_resp_rate}/min` : null, v.kmc_started ? "KMC started" : null, v.jaundice_seen ? "Jaundice seen" : null].filter(Boolean);
+    rows.push(["Newborn check", nb.join(" · ")]);
+  }
   if (prevParts.length) rows.push(["Preventive care", prevParts.join(" · ")]);
   if (v.notes) rows.push(["ASHA notes", v.notes]);
   rows.push(["Entered via", v.entered_via + (v.assisted ? " (assisted)" : "")], ["Visit", fmtDateTime(v.visit_date)]);
@@ -192,6 +207,28 @@ function caseDetail(c, refresh, customPresets = []) {
       }) }, "Save outcome"));
   }
 
+  let transportBox = null;
+  if (c.status === "approved" || risk.critical) {
+    const ambIn = h("input", { class: "input", placeholder: "108 / Ambulance vehicle ID (optional)", value: c.ambulance_ref || "", maxlength: 80 });
+    transportBox = h("section", { class: "decision" },
+      h("h3", null, "Ambulance / 108 Transport"),
+      h("p", { class: "muted small" }, `Stage: ${TRANSPORT_LABELS[c.transport_status || "none"] || c.transport_status}${c.ambulance_ref ? " · " + c.ambulance_ref : ""}`),
+      ambIn,
+      h("div", { class: "transport-bar" }, ["requested", "assigned", "en_route", "arrived"].map((st) =>
+        h("button", {
+          type: "button",
+          class: "chip-toggle",
+          "aria-pressed": (c.transport_status || "none") === st ? "true" : "false",
+          onclick: async () => {
+            try {
+              await api(`/api/referrals/${c.id}/transport`, { method: "POST", body: { transport_status: st, ambulance_ref: ambIn.value } });
+              toast("Transport stage updated", "ok");
+              refresh();
+            } catch (e) { toast(e.message, "err"); }
+          },
+        }, TRANSPORT_LABELS[st]))));
+  }
+
   return h("article", { class: "case" },
     h("header", { class: "case-head" },
       h("div", null, h("h2", null, c.woman.display_name),
@@ -207,7 +244,8 @@ function caseDetail(c, refresh, customPresets = []) {
     trendSparkline(v, c.history),
     h("section", null, h("h3", null, "Why the system flagged this"), reasonList(risk.reasons, "en"),
       h("p", { class: "muted small" }, `Score ${risk.score}/100 · confidence ${risk.confidence}% · engine ${risk.version}`)),
-    h("section", null, h("h3", null, "This visit"), readings(v)),
+    h("section", null, h("h3", null, "This visit"), readings(v),
+      v.attachment_b64 ? h("div", { style: "margin-top:.55rem" }, h("p", { class: "muted small", style: "margin:0 0 .25rem" }, "MCP / Lab Slip Attachment"), h("img", { class: "attach-thumb", src: v.attachment_b64, alt: "MCP/Lab Slip" })) : null),
     c.history.length ? h("section", null, h("h3", null, "Earlier visits"), h("table", { class: "table" }, h("thead", null, h("tr", null, ["Date", "Level", "BP", "Hb"].map((x) => h("th", null, x)))),
       h("tbody", null, c.history.map((x) => h("tr", null, h("td", null, fmtDateTime(x.visit_date)), h("td", null, x.level), h("td", null, x.bp || "–"), h("td", null, x.hb ?? "–")))))) : null,
     c.status === "pending"
@@ -221,7 +259,53 @@ function caseDetail(c, refresh, customPresets = []) {
       : h("section", null, h("h3", null, c.status === "approved" ? "Referral approved" : "Reviewed, not referred"), h("p", null, c.decision_note || "–"),
           h("p", { class: "muted small" }, `${fmtDateTime(c.decided_at)}${c.external_ref ? " · ref " + c.external_ref : ""}`),
           c.status === "approved" ? h("button", { class: "btn btn-quiet no-print", onclick: () => window.print() }, "Print referral slip") : null),
+    transportBox,
     outcomeBox);
+}
+
+export async function fruDesk(ctx) {
+  const root = h("section", { class: "page wide" });
+  const list = h("div", { class: "stack" }), detail = h("div", { class: "detail" });
+  let cases = [], sel = null, query = "";
+  const draw = () => {
+    const m = cases.filter((c) => !query || (c.woman.display_name + " " + c.woman.code + " " + (c.external_ref || "")).toLowerCase().includes(query.toLowerCase().replace(/-/g, "")));
+    clear(list);
+    if (!m.length) { list.append(h("p", { class: "empty" }, "No incoming approved referrals for FRU/receiving desk.")); clear(detail); return; }
+    if (!sel || !m.find((c) => c.id === sel)) sel = m[0].id;
+    m.forEach((c) => {
+      const tr = c.transport_status || "none";
+      const card = h("div", { class: "card case-card" + (sel === c.id ? " on" : ""), onclick: () => { sel = c.id; draw(); } },
+        h("div", { class: "case-row" }, h("strong", null, c.woman.display_name), h("span", { class: "chip ok" }, TRANSPORT_LABELS[tr] || tr)),
+        h("span", { class: "muted small" }, [c.woman.village || "n/a", c.external_ref || c.woman.code, OUTCOME_LABELS[c.outcome || "awaiting_arrival"]].join(" · ")),
+        (!c.outcome || c.outcome === "awaiting_arrival") ? h("button", {
+          type: "button",
+          class: "btn btn-secondary",
+          style: "margin-top:.35rem;min-height:36px",
+          onclick: async (ev) => {
+            ev.stopPropagation();
+            try {
+              await api(`/api/referrals/${c.id}/transport`, { method: "POST", body: { transport_status: "arrived", ambulance_ref: c.ambulance_ref || "" } });
+              toast("Patient checked in as Arrived", "ok");
+              await load();
+            } catch (e) { toast(e.message, "err"); }
+          },
+        }, "Check In Arrived") : null);
+      list.append(card);
+    });
+    const cur = m.find((c) => c.id === sel);
+    clear(detail);
+    if (cur) detail.append(caseDetail(cur, load));
+  };
+  const load = async () => { cases = await api("/api/referrals/fru"); draw(); };
+  await load();
+  root.append(
+    h("div", { class: "row", style: "justify-content:space-between;align-items:center" },
+      h("h1", null, "CHC / FRU Receiving Desk"),
+      h("button", { type: "button", class: "btn btn-quiet", onclick: (e) => withProgress(e.currentTarget, load) }, "↻ Refresh")),
+    h("p", { class: "muted" }, "Incoming approved referrals sorted by active ambulance transit stage. Verify code on arrival and log hospital outcomes."),
+    h("input", { type: "search", class: "input search-expand", placeholder: "Search incoming woman / code / referral ref", oninput: (e) => { query = e.target.value; draw(); } }),
+    h("div", { class: "split" }, list, detail));
+  return root;
 }
 
 export async function queue(ctx, status = "pending") {
@@ -398,7 +482,12 @@ export async function queue(ctx, status = "pending") {
 }
 
 export async function watchlist(ctx) {
-  const w = await api("/api/watchlist");
+  const [w, roster] = await Promise.all([api("/api/watchlist"), api("/api/phc/ashas")]);
+  const ashas = roster.ashas || [];
+  const villages = roster.villages || [];
+  const fromSel = h("select", { class: "input" }, ashas.map((a) => h("option", { value: a.id }, `${a.full_name} (${a.username})${a.active ? "" : " [Disabled]"}`)));
+  const toSel = h("select", { class: "input" }, ashas.filter((a) => a.active).map((a) => h("option", { value: a.id }, `${a.full_name} (${a.username})`)));
+  const vilSel = h("select", { class: "input" }, h("option", { value: "" }, "All villages"), villages.map((v) => h("option", { value: v.id }, v.name)));
   return h("section", { class: "page wide" },
     h("div", { class: "row", style: "justify-content:space-between;align-items:center" },
       h("h1", null, "Watchlist"),
@@ -406,7 +495,20 @@ export async function watchlist(ctx) {
     h("p", { class: "muted" }, "At 'Watch' level: not in the review queue, but due for a revisit within 7 days."),
     w.length ? h("table", { class: "table" }, h("thead", null, h("tr", null, ["Name", "Village", "Age", "Last visit", "Next due", "Code"].map((x) => h("th", null, x)))),
       h("tbody", null, w.map((x) => h("tr", null, h("td", null, x.display_name), h("td", null, x.village || "–"), h("td", null, x.age), h("td", null, fmtAgo(x.last_visit_at)),
-        h("td", { class: x.overdue_days ? "error" : "" }, x.overdue_days ? `Overdue ${x.overdue_days}d` : fmtDate(x.next_visit_due)), h("td", null, x.code))))) : h("p", { class: "empty" }, "No one on the watchlist."));
+        h("td", { class: x.overdue_days ? "error" : "" }, x.overdue_days ? `Overdue ${x.overdue_days}d` : fmtDate(x.next_visit_due)), h("td", null, x.code))))) : h("p", { class: "empty" }, "No one on the watchlist."),
+    ashas.length >= 2 ? h("div", { class: "card", style: "flex-direction:column;align-items:stretch;margin-top:1rem" },
+      h("h2", { style: "margin:0 0 .35rem" }, "ASHA Leave / Village Reassignment"),
+      h("p", { class: "muted small", style: "margin:0 0 .5rem" }, "Temporarily transfer women (all or one village) to a covering ASHA with audit logging."),
+      h("div", { class: "row" }, fromSel, toSel, vilSel, h("button", { type: "button", class: "btn btn-secondary", onclick: async () => {
+        try {
+          const r = await api("/api/admin/reassign", { method: "POST", body: {
+            from_asha_id: Number(fromSel.value), to_asha_id: Number(toSel.value),
+            village_id: vilSel.value ? Number(vilSel.value) : null,
+          } });
+          toast(`Reassigned ${r.reassigned} women`, "ok");
+          ctx.render();
+        } catch (e) { toast(e.message, "err"); }
+      } }, "Reassign Cohort"))) : null);
 }
 
 export async function auditView() {
@@ -449,7 +551,7 @@ export async function auditView() {
 }
 
 export async function stats(ctx) {
-  const [s, phcs, series] = await Promise.all([api("/api/stats"), api("/api/stats/phcs"), api("/api/stats/timeseries?days=7")]);
+  const [s, phcs, series, claims] = await Promise.all([api("/api/stats"), api("/api/stats/phcs"), api("/api/stats/timeseries?days=7"), api("/api/stats/nhm-claims")]);
   const card = (label, value) => h("div", { class: "stat" }, h("strong", null, value ?? "–"), h("span", null, label));
   const l = s.visits_7d_by_level;
   const ch = s.visits_7d_by_channel || {};
@@ -468,7 +570,10 @@ export async function stats(ctx) {
       programChartSvg(series),
       slaGaugeSvg(s.sla_compliance_pct)),
     h("h2", null, "Visits in the last 7 days"), h("div", { class: "stats" }, card("Low", l.low), card("Watch", l.watch), card("High", l.high)),
-    h("h2", null, "Visits by channel (7 days)"), h("div", { class: "stats" }, card("ASHA App", ch.app || 0), card("Voice / Dictation", ch.voice || 0), card("Basic Phone SMS", ch.sms || 0), card("Basic Phone IVR", ch.ivr || 0)),
+    h("h2", null, "Visits by channel (7 days)"), h("div", { class: "stats" }, card("ASHA App", ch.app || 0), card("Voice / Dictation", ch.voice || 0), card("Basic Phone SMS", ch.sms || 0), card("Basic Phone IVR", ch.ivr || 0), card("WhatsApp", ch.whatsapp || 0)),
+    h("h2", null, "30-Day NHM & HBNC Claim Activity"),
+    h("div", { class: "stats" }, card("ANC Visits (30d)", claims.anc_visits), card("4+ ANC Cohorts", claims.anc4_completed_cohorts), card("HBNC / PNC Visits", claims.hbnc_pnc_visits), card("Deliveries", claims.deliveries_recorded), card("Est. Incentive Tally", `₹${claims.estimated_incentive_inr}`)),
+    h("p", { class: "muted small" }, claims.disclaimer),
     Object.keys(o).length ? [h("h2", null, "Referral outcomes"), h("div", { class: "stats" }, Object.entries(o).map(([k, v]) => card(OUTCOME_LABELS[k] || k, v)))] : null,
     phcs.length ? [
       h("h2", null, "PHC & Block Performance"),
@@ -505,8 +610,8 @@ export async function outbox(ctx) {
 }
 
 export async function adminView(ctx) {
-  const [phcs, villages, users, sys, invites] = await Promise.all([
-    api("/api/admin/phcs"), api("/api/admin/villages"), api("/api/admin/users"), api("/api/admin/system"), api("/api/admin/invites"),
+  const [phcs, villages, users, sys, invites, syncDiag] = await Promise.all([
+    api("/api/admin/phcs"), api("/api/admin/villages"), api("/api/admin/users"), api("/api/admin/system"), api("/api/admin/invites"), api("/api/admin/sync-diagnostics"),
   ]);
   const root = h("section", { class: "page wide" });
 
@@ -541,6 +646,7 @@ export async function adminView(ctx) {
     const mkChip = (label, ok, extra) => h("span", { class: "chip " + (ok ? "ok" : "chip-due") }, `${label}: ${extra}`);
     probeBox.append(
       mkChip("SMS (" + rep.sms.provider + ")", rep.sms.configured && rep.sms.reachable !== false, rep.sms.missing?.length ? "missing " + rep.sms.missing.join(",") : rep.sms.reachable === true ? "reachable" : "ready"),
+      mkChip("WhatsApp (" + (rep.whatsapp?.provider || "mock") + ")", (rep.whatsapp?.configured ?? true), rep.whatsapp?.missing?.length ? "missing " + rep.whatsapp.missing.join(",") : "ready"),
       mkChip("PHC (" + rep.phc.provider + ")", rep.phc.configured && rep.phc.reachable !== false, rep.phc.missing?.length ? "missing " + rep.phc.missing.join(",") : rep.phc.reachable === true ? "reachable" : "ready"),
       mkChip("ABDM (" + rep.abdm.provider + ")", rep.abdm.configured && rep.abdm.reachable !== false, rep.abdm.missing?.length ? "missing " + rep.abdm.missing.join(",") : rep.abdm.reachable === true ? "reachable" : "ready"),
       mkChip("Whisper", rep.whisper.installed, rep.whisper.installed ? rep.whisper.model : "not installed"),
@@ -564,7 +670,7 @@ export async function adminView(ctx) {
     h("div", { class: "stats" },
       h("div", { class: "stat" }, h("strong", null, `${sys.version} · ${sys.environment}`), h("span", null, `DB: ${sys.db_dialect} · SLA ${sys.sla_minutes}m`)),
       h("div", { class: "stat" }, h("strong", { class: sys.audit_chain.ok ? "ok" : "error" }, sys.audit_chain.ok ? "Verified" : "BROKEN"), h("span", null, `Audit chain (${sys.audit_chain.checked} entries)`)),
-      h("div", { class: "stat" }, h("strong", null, `${sys.adapters.sms} / ${sys.adapters.phc} / ${sys.adapters.abdm}`), h("span", null, "Adapters (SMS / PHC / ABDM)")),
+      h("div", { class: "stat" }, h("strong", null, `${sys.adapters.sms} / ${sys.adapters.phc} / ${sys.adapters.abdm} / ${sys.adapters.whatsapp || "mock"}`), h("span", null, "Adapters (SMS / PHC / ABDM / WA)")),
       h("div", { class: "stat" }, h("strong", null, `${sys.outbox.sent} sent · ${sys.outbox.queued} queued`), h("span", null, `Worker: ${sys.background_worker ? "on" : "off"} · Redis: ${sys.redis_configured ? (sys.redis_ok ? "connected" : "fallback") : "memory"} · ML: ${sys.risk_model_present ? "on" : "off"}`)),
       h("div", { class: "stat" }, h("strong", null, String(sys.webauthn_credentials ?? 0)), h("span", null, "Enrolled Biometric Passkeys"))),
     h("div", { class: "row", style: "margin:.6rem 0" },
@@ -703,6 +809,15 @@ export async function adminView(ctx) {
         h("td", null, inv.phc_name || `PHC #${inv.phc_id}`),
         h("td", { class: inv.status === "active" ? "ok" : "muted" }, inv.status),
         h("td", null, fmtDate(inv.expires_at)))))),
+    h("h2", null, "Offline Sync Batch Diagnostics"),
+    h("p", { class: "muted small" }, `SMS Outbox: ${syncDiag.sms_queued} queued · ${syncDiag.sms_failed} failed. Zero patient data shown here.`),
+    syncDiag.recent_batches?.length ? h("table", { class: "table" },
+      h("thead", null, h("tr", null, ["Time", "ASHA", "Total", "OK", "Dup", "Failed", "First Error"].map((x) => h("th", null, x)))),
+      h("tbody", null, syncDiag.recent_batches.slice(0, 20).map((b) => h("tr", null,
+        h("td", null, fmtDateTime(b.ts)), h("td", { class: "mono" }, b.username),
+        h("td", null, b.total_ops), h("td", { class: "ok" }, b.ok_ops), h("td", null, b.dup_ops),
+        h("td", { class: b.failed_ops ? "error" : "" }, b.failed_ops),
+        h("td", { class: "mono small" }, b.first_error || "–"))))) : h("p", { class: "empty" }, "No sync batches logged yet."),
   );
   return root;
 }
@@ -722,9 +837,13 @@ export async function simulatorView() {
   const ivrPncDays = h("input", { class: "input", type: "number", min: 0, max: 42, placeholder: "PNC day (0–42)" });
   const ivrOut = h("pre", { class: "note mono small", style: "white-space:pre-wrap" }, "Trigger an IVR call step to preview voice prompts / TwiML.");
 
+  const waFrom = h("input", { class: "input", value: "9000000001", placeholder: "WhatsApp sender phone" });
+  const waText = h("input", { class: "input", value: "HELP", placeholder: "HELP | VISIT <CODE> BP 150/100 | STATUS <CODE>" });
+  const waOut = h("pre", { class: "note mono small", style: "white-space:pre-wrap" }, "Send a WhatsApp command to preview the bot reply.");
+
   return h("section", { class: "page wide" },
-    h("h1", null, "Basic-Phone Simulator (SMS & IVR)"),
-    h("p", { class: "muted" }, "Live demo & training console for feature phones without internet. Uses the real backend SMS and IVR pipelines."),
+    h("h1", null, "Basic-Phone Simulator (SMS, WhatsApp & IVR)"),
+    h("p", { class: "muted" }, "Live demo & training console for feature phones and low-bandwidth channels. Uses the real backend pipelines."),
     h("div", { class: "split" },
       h("div", { class: "card", style: "flex-direction:column;align-items:stretch" },
         h("h2", null, "SMS Gateway"),
@@ -767,5 +886,15 @@ export async function simulatorView() {
               ivrOut.textContent = await r.text();
             } catch (e) { ivrOut.textContent = e.message; }
           } }, "Preview TwiML XML")),
-        ivrOut)));
+        ivrOut)),
+    h("div", { class: "card", style: "flex-direction:column;align-items:stretch;margin-top:.85rem" },
+      h("h2", null, "WhatsApp Bot Channel"),
+      h("div", { class: "row" }, waFrom, waText),
+      h("button", { class: "btn btn-secondary", onclick: async () => {
+        try {
+          const r = await api("/api/admin/sim/whatsapp", { method: "POST", body: { from: waFrom.value, text: waText.value } });
+          waOut.textContent = JSON.stringify(r, null, 2);
+        } catch (e) { waOut.textContent = e.message; }
+      } }, "Send WhatsApp Message"),
+      waOut));
 }
