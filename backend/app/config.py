@@ -58,6 +58,12 @@ class Settings(BaseSettings):
     phc_fhir_url: str = ""
     phc_fhir_token: str = ""
 
+    # WhatsApp Channel Adapter (mock | meta | webhook)
+    whatsapp_provider: str = "mock"
+    whatsapp_api_url: str = ""
+    whatsapp_api_token: str = ""
+    whatsapp_phone_id: str = ""
+
     # ABDM / ABHA Integration (mock | sandbox)
     abdm_provider: str = "mock"
     abdm_gateway_url: str = "https://dev.abdm.gov.in/gateway"

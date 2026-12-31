@@ -2,7 +2,7 @@
 caller's transaction, and writes its audit entry in that same transaction."""
 from datetime import datetime, timedelta
 
-from sqlalchemy import delete, or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session
 
 from . import audit, events, ml_assist, webpush
@@ -96,7 +96,12 @@ def visit_view(v: Visit) -> dict:
     return {
         "id": v.id, "client_uuid": v.client_uuid, "visit_date": iso(v.visit_date),
         "visit_type": v.visit_type, "postpartum_days": v.postpartum_days, "weeks": v.weeks,
-        "bp_sys": v.bp_sys, "bp_dia": v.bp_dia, "hb": v.hb, "symptoms": v.symptoms,
+        "bp_sys": v.bp_sys, "bp_dia": v.bp_dia, "hb": v.hb,
+        "temp_c": v.temp_c, "pulse": v.pulse, "spo2": v.spo2, "urine_protein": v.urine_protein,
+        "baby_temp_c": v.baby_temp_c, "baby_resp_rate": v.baby_resp_rate,
+        "kmc_started": bool(v.kmc_started), "jaundice_seen": bool(v.jaundice_seen),
+        "attachment_b64": v.attachment_b64,
+        "symptoms": v.symptoms,
         "ifa_given": v.ifa_given, "td_dose": v.td_dose, "calcium_given": bool(v.calcium_given),
         "birth_doses_given": v.birth_doses_given or [], "notes": v.notes or "",
         "entered_via": v.entered_via, "assisted": v.assisted,
@@ -106,6 +111,9 @@ def visit_view(v: Visit) -> dict:
             "id": ref.id, "status": ref.status, "due_at": iso(ref.due_at), "escalated": ref.escalated_at is not None,
             "decided_at": iso(ref.decided_at), "decision_note": ref.decision_note, "external_ref": ref.external_ref,
             "outcome": ref.outcome, "outcome_note": ref.outcome_note, "outcome_at": iso(ref.outcome_at),
+            "transport_status": ref.transport_status or "none",
+            "transport_updated_at": iso(ref.transport_updated_at),
+            "ambulance_ref": ref.ambulance_ref,
         },
     }
 
@@ -121,6 +129,8 @@ def woman_view(w: Woman, with_visits: bool = False) -> dict:
         "consent_at": iso(w.consent_at), "consent_language": w.consent_language, "assisted": w.assisted,
         "gravida": w.gravida, "high_risk_history": w.high_risk_history,
         "td_status": w.td_status, "ifa_tablets": w.ifa_tablets or 0, "birth_doses": w.birth_doses or [],
+        "edd_date": iso(w.edd_date), "missed_reason": w.missed_reason, "missed_at": iso(w.missed_at),
+        "birth_plan": w.birth_plan or {},
         "last_visit_at": iso(w.last_visit_at), "last_level": w.last_level, "last_uncertain": w.last_uncertain,
         "next_visit_due": iso(w.next_visit_due), "delivery_date": iso(w.delivery_date),
         "delivery_outcome": w.delivery_outcome, "birth_weight_kg": w.birth_weight_kg,
@@ -163,8 +173,12 @@ def case_view(ref: Referral) -> dict:
         "escalated": ref.escalated_at is not None, "decided_at": iso(ref.decided_at), "decision_note": ref.decision_note,
         "external_ref": ref.external_ref,
         "outcome": ref.outcome, "outcome_note": ref.outcome_note, "outcome_at": iso(ref.outcome_at),
+        "transport_status": ref.transport_status or "none",
+        "transport_updated_at": iso(ref.transport_updated_at),
+        "ambulance_ref": ref.ambulance_ref,
         "woman": {"code": w.code, "display_name": w.display_name, "age": w.age, "village": w.village.name if w.village else None,
                   "asha": w.asha.full_name, "assisted": w.assisted, "gravida": w.gravida, "high_risk_history": w.high_risk_history,
+                  "edd_date": iso(w.edd_date), "birth_plan": w.birth_plan or {},
                   "delivery_date": iso(w.delivery_date), "delivery_outcome": w.delivery_outcome, "birth_weight_kg": w.birth_weight_kg},
         "visit": visit_view(v), "trend": _compute_trend(v, prior), "history": history,
     }
@@ -221,6 +235,14 @@ def create_woman(db: Session, actor: User, op: dict) -> tuple[Woman, bool]:
     gravida = op.get("gravida") if isinstance(op.get("gravida"), int) and 1 <= op["gravida"] <= 20 else None
     td_status = op.get("td_status") if op.get("td_status") in ("none", "td1", "td2", "booster") else None
     ifa_tabs = op.get("ifa_tablets") if isinstance(op.get("ifa_tablets"), int) and 0 <= op["ifa_tablets"] <= 500 else 0
+    edd_dt = _parse_dt(op.get("edd_date"), None) if op.get("edd_date") else None
+    bp_raw = op.get("birth_plan") or {}
+    birth_plan = {
+        "facility": str(bp_raw.get("facility") or "")[:120],
+        "transport_ready": bool(bp_raw.get("transport_ready", False)),
+        "blood_donor": bool(bp_raw.get("blood_donor", False)),
+        "mcp_card_ready": bool(bp_raw.get("mcp_card_ready", False)),
+    } if isinstance(bp_raw, dict) else {}
     w = Woman(
         client_uuid=op["client_uuid"], code=code, asha_id=actor.id, phc_id=actor.phc_id, village_id=village_id,
         display_name=name, age=age, phone_enc=encrypt(phone), phone_hash=subject_hash(phone) if phone else None,
@@ -228,6 +250,7 @@ def create_woman(db: Session, actor: User, op: dict) -> tuple[Woman, bool]:
         consent_method=method, consent_language=lang, assisted=method == "assisted",
         gravida=gravida, high_risk_history=bool(op.get("high_risk_history", False)),
         td_status=td_status, ifa_tablets=ifa_tabs, birth_doses=[],
+        edd_date=edd_dt, birth_plan=birth_plan,
     )
     db.add(w)
     db.flush()
@@ -297,6 +320,48 @@ def record_delivery(db: Session, actor: User, op: dict) -> tuple[Woman, bool]:
     return woman, True
 
 
+def update_birth_plan(db: Session, actor: User, op: dict) -> tuple[Woman, bool]:
+    if actor.role != "asha":
+        raise OpError("forbidden", "Only an ASHA can update birth preparedness.", 403)
+    woman = find_woman(db, actor, op.get("woman_code", ""))
+    bp_raw = op.get("birth_plan") or {}
+    plan = {
+        "facility": str(bp_raw.get("facility") or "").strip()[:120],
+        "transport_ready": bool(bp_raw.get("transport_ready", False)),
+        "blood_donor": bool(bp_raw.get("blood_donor", False)),
+        "mcp_card_ready": bool(bp_raw.get("mcp_card_ready", False)),
+    }
+    edd_dt = _parse_dt(op.get("edd_date"), None) if op.get("edd_date") else woman.edd_date
+    if (woman.birth_plan or {}) == plan and woman.edd_date == edd_dt:
+        return woman, False
+    woman.birth_plan = plan
+    woman.edd_date = edd_dt
+    h = subject_hash(woman.code)
+    audit.log(db, actor, "birth_plan_updated", "woman", h, {
+        "transport_ready": plan["transport_ready"],
+        "blood_donor": plan["blood_donor"],
+        "mcp_card_ready": plan["mcp_card_ready"],
+    })
+    return woman, True
+
+
+def log_missed_visit(db: Session, actor: User, op: dict) -> tuple[Woman, bool]:
+    if actor.role != "asha":
+        raise OpError("forbidden", "Only an ASHA can reschedule visits.", 403)
+    woman = find_woman(db, actor, op.get("woman_code", ""))
+    reason = op.get("missed_reason")
+    if reason not in ("maika", "hospitalized", "refused", "unavailable"):
+        raise OpError("validation", "Invalid missed visit reason.")
+    now = utcnow()
+    due_dt = _parse_dt(op.get("next_visit_due"), now + timedelta(days=3))
+    woman.missed_reason = reason
+    woman.missed_at = now
+    woman.next_visit_due = due_dt
+    h = subject_hash(woman.code)
+    audit.log(db, actor, "visit_rescheduled", "woman", h, {"reason": reason})
+    return woman, True
+
+
 # ----------------------------------------------------------------------------------------- visits
 def _next_visit_due(visit_date: datetime, level: str, uncertain: bool, weeks: int | None, visit_type: str = "anc", postpartum_days: int | None = None) -> datetime:
     if level == "high" or uncertain:
@@ -326,23 +391,40 @@ def record_visit(db: Session, actor: User, op: dict) -> tuple[Visit, bool]:
     captured = _parse_dt(op.get("captured_at"), now)
     visit_date = min(_parse_dt(op.get("visit_date"), captured), now + timedelta(days=1))
     symptoms = [s for s in (op.get("symptoms") or []) if isinstance(s, str)]
-    via = op.get("entered_via") if op.get("entered_via") in ("app", "voice", "sms", "ivr") else "app"
+    via = op.get("entered_via") if op.get("entered_via") in ("app", "voice", "sms", "ivr", "whatsapp") else "app"
     readback = bool(op.get("readback_confirmed", True))
 
     def _int(x):
         return int(x) if isinstance(x, (int, float)) and not isinstance(x, bool) else None
+
+    def _flt(x):
+        return round(float(x), 1) if isinstance(x, (int, float)) and not isinstance(x, bool) else None
 
     weeks, sys_, dia = _int(op.get("weeks")), _int(op.get("bp_sys")), _int(op.get("bp_dia"))
     visit_type = "pnc" if op.get("visit_type") == "pnc" else "anc"
     postpartum_days = _int(op.get("postpartum_days"))
     if visit_type == "pnc" and postpartum_days is None and woman.delivery_date is not None:
         postpartum_days = max(0, min(42, (visit_date.date() - woman.delivery_date.date()).days))
-    hb = float(op["hb"]) if isinstance(op.get("hb"), (int, float)) and not isinstance(op.get("hb"), bool) else None
+    hb = _flt(op.get("hb"))
+    temp_c = _flt(op.get("temp_c"))
+    pulse = _int(op.get("pulse"))
+    spo2 = _int(op.get("spo2"))
+    urine_protein = op.get("urine_protein") if op.get("urine_protein") in ("nil", "trace", "+1", "+2") else None
+    baby_temp_c = _flt(op.get("baby_temp_c")) if visit_type == "pnc" else None
+    baby_resp_rate = _int(op.get("baby_resp_rate")) if visit_type == "pnc" else None
+    kmc_started = bool(op.get("kmc_started", False)) if visit_type == "pnc" else False
+    jaundice_seen = bool(op.get("jaundice_seen", False)) if visit_type == "pnc" else False
+    att_raw = op.get("attachment_b64")
+    attachment_b64 = None
+    if isinstance(att_raw, str) and att_raw.startswith(("data:image/jpeg;base64,", "data:image/png;base64,", "data:image/webp;base64,")) and len(att_raw) <= 220000:
+        attachment_b64 = att_raw
 
     a = assess(
         woman.age, weeks, sys_, dia, hb, symptoms,
         entered_via=via, readback_confirmed=readback,
         visit_type=visit_type, postpartum_days=postpartum_days,
+        temp_c=temp_c, pulse=pulse, spo2=spo2, urine_protein=urine_protein,
+        baby_temp_c=baby_temp_c, baby_resp_rate=baby_resp_rate, jaundice_seen=jaundice_seen,
     )
     prob = ml_assist.probability(woman.age, weeks, sys_, dia, hb, symptoms)
     if prob is not None and prob >= 0.5 and a.level == "low":
@@ -378,7 +460,11 @@ def record_visit(db: Session, actor: User, op: dict) -> tuple[Visit, bool]:
     v = Visit(
         client_uuid=op["client_uuid"], woman_id=woman.id, asha_id=actor.id, visit_date=visit_date, captured_at=captured,
         visit_type=visit_type, postpartum_days=postpartum_days,
-        weeks=weeks, bp_sys=sys_, bp_dia=dia, hb=hb, symptoms=sorted(set(symptoms)), entered_via=via,
+        weeks=weeks, bp_sys=sys_, bp_dia=dia, hb=hb,
+        temp_c=temp_c, pulse=pulse, spo2=spo2, urine_protein=urine_protein,
+        baby_temp_c=baby_temp_c, baby_resp_rate=baby_resp_rate, kmc_started=kmc_started, jaundice_seen=jaundice_seen,
+        attachment_b64=attachment_b64,
+        symptoms=sorted(set(symptoms)), entered_via=via,
         readback_confirmed=readback, assisted=bool(op.get("assisted")),
         ifa_given=ifa_given, td_dose=td_dose, calcium_given=calcium_given, birth_doses_given=birth_doses_given,
         notes=notes,
@@ -394,11 +480,15 @@ def record_visit(db: Session, actor: User, op: dict) -> tuple[Visit, bool]:
         woman.td_status = td_dose
     if birth_doses_given:
         woman.birth_doses = sorted(set(woman.birth_doses or []) | set(birth_doses_given))
+    if visit_type == "anc" and weeks and woman.edd_date is None:
+        woman.edd_date = visit_date + timedelta(weeks=max(0, 40 - weeks))
     if visit_type == "pnc" and woman.delivery_date is None:
         woman.delivery_date = visit_date - timedelta(days=postpartum_days or 0)
     if woman.last_visit_at is None or visit_date >= woman.last_visit_at:
         woman.last_visit_at, woman.last_level, woman.last_uncertain = visit_date, a.level, a.uncertain
         woman.next_visit_due = _next_visit_due(visit_date, a.level, a.uncertain, weeks, visit_type, postpartum_days)
+        woman.missed_reason = None
+        woman.missed_at = None
 
     h = subject_hash(woman.code)
     audit.log(db, actor, "visit_recorded", "visit", h,
@@ -529,7 +619,129 @@ def record_referral_outcome(db: Session, actor: User, referral_id: int, outcome:
     ref.outcome_by_id = actor.id
     h = subject_hash(ref.woman.code)
     audit.log(db, actor, "referral_outcome", "referral", h, {"referral_id": ref.id, "outcome": outcome})
+    events.queue_notify(db, ref.phc_id)
     return ref
+
+
+def record_transport(db: Session, actor: User, referral_id: int, transport_status: str, ambulance_ref: str = "") -> Referral:
+    ref = db.get(Referral, referral_id)
+    if ref is None:
+        raise OpError("not_found", "Referral not found.", 404)
+    if actor.role == "officer" and ref.phc_id != actor.phc_id:
+        raise OpError("not_found", "Referral not found.", 404)
+    if actor.role == "asha" and ref.woman.asha_id != actor.id:
+        raise OpError("forbidden", "This referral does not belong to your list.", 403)
+    if actor.role not in ("asha", "officer", "admin"):
+        raise OpError("forbidden", "Not allowed.", 403)
+    if transport_status not in ("requested", "assigned", "en_route", "arrived"):
+        raise OpError("validation", "Invalid transport status.")
+    if ref.status == "rejected":
+        raise OpError("rejected", "Cannot track transport for a closed/rejected referral.", 409)
+    now = utcnow()
+    ref.transport_status = transport_status
+    ref.transport_updated_at = now
+    if ambulance_ref.strip():
+        ref.ambulance_ref = ambulance_ref.strip()[:80]
+    if transport_status == "arrived" and ref.status == "approved" and (not ref.outcome or ref.outcome == "awaiting_arrival"):
+        ref.outcome = "arrived"
+        ref.outcome_at = now
+        ref.outcome_by_id = actor.id
+    h = subject_hash(ref.woman.code)
+    audit.log(db, actor, "referral_transport", "referral", h, {"referral_id": ref.id, "transport_status": transport_status})
+    events.queue_notify(db, ref.phc_id)
+    return ref
+
+
+def reassign_women(db: Session, actor: User, from_asha_id: int, to_asha_id: int, village_id: int | None = None, woman_codes: list[str] | None = None) -> dict:
+    if actor.role not in ("officer", "admin"):
+        raise OpError("forbidden", "Only an officer or admin can reassign ASHAs.", 403)
+    src = db.get(User, from_asha_id)
+    dst = db.get(User, to_asha_id)
+    if not src or src.role != "asha" or not dst or dst.role != "asha" or not dst.active:
+        raise OpError("validation", "Both source and active destination users must be ASHAs.", 400)
+    if from_asha_id == to_asha_id:
+        raise OpError("validation", "Source and destination ASHAs must differ.", 400)
+    if actor.role == "officer" and (src.phc_id != actor.phc_id or dst.phc_id != actor.phc_id):
+        raise OpError("forbidden", "Both ASHAs must belong to your PHC.", 403)
+    if src.phc_id != dst.phc_id:
+        raise OpError("validation", "Both ASHAs must belong to the same PHC.", 400)
+    q = select(Woman).where(Woman.asha_id == from_asha_id)
+    if village_id is not None:
+        q = q.where(Woman.village_id == village_id)
+    if woman_codes:
+        codes = [normalize_code(c) for c in woman_codes if normalize_code(c)]
+        if codes:
+            q = q.where(Woman.code.in_(codes))
+    rows = db.execute(q).scalars().all()
+    for w in rows:
+        w.asha_id = to_asha_id
+    audit.log(db, actor, "women_reassigned", "user", str(to_asha_id), {
+        "from_asha_id": from_asha_id,
+        "to_asha_id": to_asha_id,
+        "village_id": village_id,
+        "count": len(rows),
+    })
+    return {"reassigned": len(rows), "from_asha_id": from_asha_id, "to_asha_id": to_asha_id}
+
+
+def nhm_claims_summary(db: Session, actor: User, days: int = 30, asha_id: int | None = None) -> dict:
+    """De-identified NHM / HBNC incentive activity ledger summary (illustrative counts)."""
+    now = utcnow()
+    since = now - timedelta(days=days)
+    wq = select(Woman)
+    vq = select(Visit).join(Woman, Woman.id == Visit.woman_id).where(Visit.visit_date >= since)
+    rq = select(Referral).join(Visit, Visit.id == Referral.visit_id).where(Referral.created_at >= since, Referral.status == "approved")
+    if actor.role == "asha":
+        target_asha_id = actor.id
+        wq = wq.where(Woman.asha_id == actor.id)
+        vq = vq.where(Woman.asha_id == actor.id)
+        rq = rq.join(Woman, Woman.id == Referral.woman_id).where(Woman.asha_id == actor.id)
+    else:
+        target_asha_id = asha_id
+        if actor.role == "officer":
+            wq = wq.where(Woman.phc_id == actor.phc_id)
+            vq = vq.where(Woman.phc_id == actor.phc_id)
+            rq = rq.where(Referral.phc_id == actor.phc_id)
+        if asha_id is not None:
+            wq = wq.where(Woman.asha_id == asha_id)
+            vq = vq.where(Woman.asha_id == asha_id)
+            rq = rq.join(Woman, Woman.id == Referral.woman_id).where(Woman.asha_id == asha_id)
+
+    women = db.execute(wq).scalars().all()
+    visits = db.execute(vq).scalars().all()
+    referrals = db.execute(rq).scalars().all()
+
+    anc_visits = sum(1 for v in visits if v.visit_type == "anc")
+    pnc_visits = sum(1 for v in visits if v.visit_type == "pnc")
+    deliveries_30d = sum(1 for w in women if w.delivery_date and w.delivery_date >= since)
+    # Count women with 4+ cumulative ANC visits whose most recent activity falls in this window
+    anc_counts: dict[int, int] = {}
+    if women:
+        all_v = db.execute(
+            select(Visit.woman_id, func.count(Visit.id))
+            .where(Visit.woman_id.in_([w.id for w in women]), Visit.visit_type == "anc")
+            .group_by(Visit.woman_id)
+        ).all()
+        anc_counts = {wid: int(c) for wid, c in all_v}
+    anc4_cohorts = sum(1 for w in women if anc_counts.get(w.id, 0) >= 4 and w.last_visit_at and w.last_visit_at >= since)
+    high_risk_referred = len(referrals)
+    timely_arrived = sum(1 for r in referrals if r.outcome in ("arrived", "treated_phc", "referred_fru", "delivered"))
+
+    # Standard illustrative NHM activity unit rates (INR; final payout requires district verification)
+    estimated_inr = anc4_cohorts * 300 + pnc_visits * 250 + deliveries_30d * 600 + timely_arrived * 150
+    return {
+        "window_days": days,
+        "asha_id": target_asha_id,
+        "registered_women": len(women),
+        "anc_visits": anc_visits,
+        "anc4_completed_cohorts": anc4_cohorts,
+        "hbnc_pnc_visits": pnc_visits,
+        "deliveries_recorded": deliveries_30d,
+        "high_risk_referrals_approved": high_risk_referred,
+        "referrals_arrived": timely_arrived,
+        "estimated_incentive_inr": estimated_inr,
+        "disclaimer": "Illustrative NHM ASHA activity tally only; state/district rates and MCP verification apply.",
+    }
 
 
 def escalate_overdue(db: Session) -> int:
