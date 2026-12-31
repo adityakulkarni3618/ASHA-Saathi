@@ -30,6 +30,13 @@ def test_js_and_python_engines_agree():
             "postpartum_days": rng.choice([None, rng.randint(0, 45)]) if vtype == "pnc" else None,
             "bp_sys": rng.choice([None, rng.randint(70, 190)]), "bp_dia": rng.choice([None, rng.randint(40, 120)]),
             "hb": rng.choice([None, round(rng.uniform(4, 15), 1)]),
+            "temp_c": rng.choice([None, None, round(rng.uniform(33.5, 41.0), 1)]),
+            "pulse": rng.choice([None, None, rng.randint(32, 145)]),
+            "spo2": rng.choice([None, None, rng.randint(85, 100)]),
+            "urine_protein": rng.choice([None, "nil", "trace", "+1", "+2"]),
+            "baby_temp_c": rng.choice([None, round(rng.uniform(34.5, 39.5), 1)]) if vtype == "pnc" else None,
+            "baby_resp_rate": rng.choice([None, rng.randint(25, 75)]) if vtype == "pnc" else None,
+            "jaundice_seen": rng.choice([False, True]) if vtype == "pnc" else False,
             "symptoms": rng.sample(ALL_SYMPTOMS, rng.randint(0, 3)),
             "entered_via": rng.choice(["app", "voice"]), "readback_confirmed": rng.choice([True, False]),
         })
@@ -41,5 +48,8 @@ def test_js_and_python_engines_agree():
             c["age"], c["weeks"], c["bp_sys"], c["bp_dia"], c["hb"], c["symptoms"],
             c.get("entered_via", "app"), c.get("readback_confirmed", True),
             c.get("visit_type", "anc"), c.get("postpartum_days"),
+            temp_c=c.get("temp_c"), pulse=c.get("pulse"), spo2=c.get("spo2"),
+            urine_protein=c.get("urine_protein"), baby_temp_c=c.get("baby_temp_c"),
+            baby_resp_rate=c.get("baby_resp_rate"), jaundice_seen=c.get("jaundice_seen", False),
         ).as_dict()
         assert p == j, f"mismatch for {c}\npython={p}\njs={j}"

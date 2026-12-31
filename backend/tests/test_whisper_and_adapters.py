@@ -73,7 +73,7 @@ def test_risk_rules_endpoint_matches_clinical_summary(client, asha):
     r = client.get("/api/risk/rules", headers=asha)
     assert r.status_code == 200
     d = r.json()
-    assert d["engine_version"] == "rules-1.2"
+    assert d["engine_version"] == "rules-1.3"
     assert "convulsions" in d["critical_symptoms"]
     assert "severe_headache" in d["danger_symptoms"]
 

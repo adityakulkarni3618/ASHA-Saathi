@@ -422,7 +422,7 @@ def test_admin_system_readiness_panel_no_secrets(client, asha, officer, admin):
     r = client.get("/api/admin/system", headers=admin)
     assert r.status_code == 200
     data = r.json()
-    assert set(data["adapters"]) == {"sms", "phc", "abdm"}
+    assert set(data["adapters"]) == {"sms", "phc", "abdm", "whatsapp"}
     assert data["audit_chain"]["ok"] is True
     assert "test-secret-key" not in r.text and "hook" not in r.text
 
