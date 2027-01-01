@@ -106,7 +106,7 @@ def activate_with_invite(body: InviteActivateIn, request: Request, db: Session =
     code_h = hashlib.sha256(code_norm.encode()).hexdigest()
     inv = db.execute(select(InviteCode).where(InviteCode.code_hash == code_h)).scalar_one_or_none()
     now = utcnow()
-    if inv is None or inv.used_at is not None or inv.expires_at < now or inv.role not in ("asha", "officer"):
+    if inv is None or inv.used_at is not None or inv.expires_at < now or inv.role not in ("asha", "officer", "fru_staff"):
         audit.log(db, None, "invite_activate_failed", "invite", "", {})
         db.commit()
         raise HTTPException(400, "Invalid, used, or expired invite code")

@@ -96,6 +96,12 @@ def adapters_probe(live: bool = Query(default=True), user: User = Depends(requir
     return adapter_health.probe_adapters(live=live)
 
 
+@router.get("/dlt-check")
+def dlt_template_check(user: User = Depends(require("admin"))):
+    """Verify SMS template lengths, encoding segments, and DLT/MSG91 credential readiness."""
+    return adapter_health.validate_dlt_templates()
+
+
 @router.get("/phcs")
 def list_phcs(user: User = Depends(require("admin")), db: Session = Depends(get_db)):
     rows = db.execute(select(PHC).order_by(PHC.id)).scalars().all()
@@ -212,6 +218,8 @@ def create_user(body: UserCreateIn, user: User = Depends(require("admin")), db: 
     if body.role in ("asha", "officer"):
         if not body.phc_id or db.get(PHC, body.phc_id) is None:
             raise HTTPException(400, "Valid phc_id is required for ASHA and officer accounts")
+    elif body.role == "fru_staff" and body.phc_id is not None and db.get(PHC, body.phc_id) is None:
+        raise HTTPException(400, "Specified phc_id does not exist")
     phone = normalize_phone(body.phone)
     u = User(
         username=uname,
@@ -347,6 +355,27 @@ def export_audit_csv(user: User = Depends(require("officer", "admin")), db: Sess
         iter([buf.getvalue()]),
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": 'attachment; filename="asha-saathi-audit.csv"'},
+    )
+
+
+@router.get("/export/hmis.csv")
+def export_hmis_csv(days: int = Query(default=30, ge=1, le=365), user: User = Depends(require("officer", "admin")), db: Session = Depends(get_db)):
+    """De-identified monthly district / PHC HMIS & RCH aggregate CSV export."""
+    rows = services.hmis_monthly_rows(db, user, days=days)
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["phc_id", "phc_name", "block", "district", "registered_women", "anc_visits", "pnc_hbnc_visits", "high_risk_visits", "deliveries", "lbw_babies", "referrals_approved", "referrals_arrived", "referrals_escalated"])
+    for r in rows:
+        w.writerow([
+            r["phc_id"], r["phc_name"], r["block"], r["district"], r["registered_women"],
+            r["anc_visits"], r["pnc_hbnc_visits"], r["high_risk_visits"], r["deliveries"],
+            r["lbw_babies"], r["referrals_approved"], r["referrals_arrived"], r["referrals_escalated"],
+        ])
+    buf.seek(0)
+    return StreamingResponse(
+        iter([buf.getvalue()]),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="asha-saathi-hmis-monthly.csv"'},
     )
 
 

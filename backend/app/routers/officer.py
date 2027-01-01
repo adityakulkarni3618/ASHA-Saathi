@@ -12,14 +12,16 @@ from ..config import get_settings
 from ..db import SessionLocal, get_db, iso, utcnow
 from ..deps import require
 from ..models import PHC, AuditLog, ConsentRecord, Referral, SmsMessage, User, Village, Visit, Woman
-from ..schemas import DecisionIn, OutcomeIn, PhcDutyIn, TransportIn
+from ..schemas import DecisionIn, OutcomeIn, PhcDutyIn, TeleconsultIn, TransportIn
 from ..services import OpError
 
 router = APIRouter(prefix="/api", tags=["officer"])
 
 
 def _scope(q, model, user: User):
-    return q if user.role == "admin" else q.where(model.phc_id == user.phc_id)
+    if user.role == "admin" or (user.role == "fru_staff" and user.phc_id is None):
+        return q
+    return q.where(model.phc_id == user.phc_id)
 
 
 def _queue_snapshot(db: Session, user: User) -> dict:
@@ -43,13 +45,13 @@ def _queue_snapshot(db: Session, user: User) -> dict:
 async def referrals_stream(
     request: Request,
     once: bool = Query(default=False),
-    user: User = Depends(require("officer", "admin")),
+    user: User = Depends(require("officer", "admin", "fru_staff")),
 ):
     """Real-time Server-Sent Events stream of pending referral counts for the officer dashboard."""
 
     async def gen():
         last = None
-        sub_phc = None if user.role == "admin" else user.phc_id
+        sub_phc = None if (user.role == "admin" or (user.role == "fru_staff" and user.phc_id is None)) else user.phc_id
         with events.QueueSubscription(sub_phc) as sub:
             while True:
                 if await request.is_disconnected():
@@ -159,7 +161,7 @@ def decide(referral_id: int, body: DecisionIn, user: User = Depends(require("off
 
 
 @router.post("/referrals/{referral_id}/outcome")
-def record_outcome(referral_id: int, body: OutcomeIn, user: User = Depends(require("asha", "officer", "admin")), db: Session = Depends(get_db)):
+def record_outcome(referral_id: int, body: OutcomeIn, user: User = Depends(require("asha", "officer", "admin", "fru_staff")), db: Session = Depends(get_db)):
     try:
         ref = services.record_referral_outcome(db, user, referral_id, body.outcome, body.note)
         db.commit()
@@ -170,9 +172,20 @@ def record_outcome(referral_id: int, body: OutcomeIn, user: User = Depends(requi
 
 
 @router.post("/referrals/{referral_id}/transport")
-def update_transport(referral_id: int, body: TransportIn, user: User = Depends(require("asha", "officer", "admin")), db: Session = Depends(get_db)):
+def update_transport(referral_id: int, body: TransportIn, user: User = Depends(require("asha", "officer", "admin", "fru_staff")), db: Session = Depends(get_db)):
     try:
         ref = services.record_transport(db, user, referral_id, body.transport_status, body.ambulance_ref)
+        db.commit()
+    except OpError as e:
+        db.rollback()
+        raise HTTPException(e.status, e.message)
+    return services.case_view(ref)
+
+
+@router.post("/referrals/{referral_id}/teleconsult")
+def set_teleconsult(referral_id: int, body: TeleconsultIn, user: User = Depends(require("asha", "officer", "admin")), db: Session = Depends(get_db)):
+    try:
+        ref = services.set_teleconsult_url(db, user, referral_id, body.teleconsult_url)
         db.commit()
     except OpError as e:
         db.rollback()
@@ -183,7 +196,7 @@ def update_transport(referral_id: int, body: TransportIn, user: User = Depends(r
 @router.get("/referrals/fru")
 def fru_desk(
     limit: int = Query(default=100, ge=1, le=300),
-    user: User = Depends(require("officer", "admin")),
+    user: User = Depends(require("officer", "admin", "fru_staff")),
     db: Session = Depends(get_db),
 ):
     """CHC / FRU receiving desk feed: approved referrals and active high-risk transport arrivals."""

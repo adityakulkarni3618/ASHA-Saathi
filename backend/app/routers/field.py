@@ -251,6 +251,12 @@ def field_claims(days: int = Query(default=30, ge=1, le=365), user: User = Depen
     return services.nhm_claims_summary(db, user, days=days)
 
 
+@router.get("/field/claims/register")
+def field_claims_register(days: int = Query(default=30, ge=1, le=365), user: User = Depends(require("asha")), db: Session = Depends(get_db)):
+    """De-identified itemized monthly NHM / HBNC voucher lines for printing or register reconciliation."""
+    return services.nhm_claims_register(db, user, days=days)
+
+
 @router.post("/voice/transcribe")
 async def voice_transcribe(lang: str = "mr", audio: UploadFile = File(...), user: User = Depends(require("asha"))):
     """Server-side speech-to-text with open-source Whisper (faster-whisper), for phones whose

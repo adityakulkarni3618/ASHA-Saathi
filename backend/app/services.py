@@ -1,5 +1,6 @@
 """Domain logic. Routers stay thin; everything that changes state lives here, runs inside the
 caller's transaction, and writes its audit entry in that same transaction."""
+import secrets
 from datetime import datetime, timedelta
 
 from sqlalchemy import delete, func, or_, select
@@ -100,6 +101,7 @@ def visit_view(v: Visit) -> dict:
         "temp_c": v.temp_c, "pulse": v.pulse, "spo2": v.spo2, "urine_protein": v.urine_protein,
         "baby_temp_c": v.baby_temp_c, "baby_resp_rate": v.baby_resp_rate,
         "kmc_started": bool(v.kmc_started), "jaundice_seen": bool(v.jaundice_seen),
+        "baby_weight_kg": v.baby_weight_kg, "immunisations_given": v.immunisations_given or [],
         "attachment_b64": v.attachment_b64,
         "symptoms": v.symptoms,
         "ifa_given": v.ifa_given, "td_dose": v.td_dose, "calcium_given": bool(v.calcium_given),
@@ -114,6 +116,8 @@ def visit_view(v: Visit) -> dict:
             "transport_status": ref.transport_status or "none",
             "transport_updated_at": iso(ref.transport_updated_at),
             "ambulance_ref": ref.ambulance_ref,
+            "teleconsult_url": ref.teleconsult_url,
+            "fru_token": ref.fru_token,
         },
     }
 
@@ -125,10 +129,13 @@ def woman_view(w: Woman, with_visits: bool = False) -> dict:
         overdue_days = max(1, int((now - w.next_visit_due).total_seconds() // 86400))
     d = {
         "id": w.id, "client_uuid": w.client_uuid, "code": w.code, "display_name": w.display_name, "age": w.age,
-        "village": w.village.name if w.village else None, "village_id": w.village_id, "has_phone": bool(w.phone_enc),
+        "village": w.village.name if w.village else None, "village_id": w.village_id,
+        "has_phone": bool(w.phone_enc), "has_family_phone": bool(getattr(w, "family_phone_enc", None)),
         "consent_at": iso(w.consent_at), "consent_language": w.consent_language, "assisted": w.assisted,
         "gravida": w.gravida, "high_risk_history": w.high_risk_history,
-        "td_status": w.td_status, "ifa_tablets": w.ifa_tablets or 0, "birth_doses": w.birth_doses or [],
+        "td_status": w.td_status, "ifa_tablets": w.ifa_tablets or 0,
+        "birth_doses": w.birth_doses or [],
+        "baby_weights": w.baby_weights or [], "immunisations": w.immunisations or [],
         "edd_date": iso(w.edd_date), "missed_reason": w.missed_reason, "missed_at": iso(w.missed_at),
         "birth_plan": w.birth_plan or {},
         "last_visit_at": iso(w.last_visit_at), "last_level": w.last_level, "last_uncertain": w.last_uncertain,
@@ -176,6 +183,8 @@ def case_view(ref: Referral) -> dict:
         "transport_status": ref.transport_status or "none",
         "transport_updated_at": iso(ref.transport_updated_at),
         "ambulance_ref": ref.ambulance_ref,
+        "teleconsult_url": ref.teleconsult_url,
+        "fru_token": ref.fru_token,
         "woman": {"code": w.code, "display_name": w.display_name, "age": w.age, "village": w.village.name if w.village else None,
                   "asha": w.asha.full_name, "assisted": w.assisted, "gravida": w.gravida, "high_risk_history": w.high_risk_history,
                   "edd_date": iso(w.edd_date), "birth_plan": w.birth_plan or {},
@@ -230,6 +239,7 @@ def create_woman(db: Session, actor: User, op: dict) -> tuple[Woman, bool]:
             code = new_code()
 
     phone = normalize_phone(op.get("phone"))
+    fam_phone = normalize_phone(op.get("family_phone"))
     method = consent.get("method") if consent.get("method") in ("spoken", "assisted") else "spoken"
     lang = consent.get("language") if consent.get("language") in ("mr", "hi", "en") else "mr"
     gravida = op.get("gravida") if isinstance(op.get("gravida"), int) and 1 <= op["gravida"] <= 20 else None
@@ -246,10 +256,11 @@ def create_woman(db: Session, actor: User, op: dict) -> tuple[Woman, bool]:
     w = Woman(
         client_uuid=op["client_uuid"], code=code, asha_id=actor.id, phc_id=actor.phc_id, village_id=village_id,
         display_name=name, age=age, phone_enc=encrypt(phone), phone_hash=subject_hash(phone) if phone else None,
+        family_phone_enc=encrypt(fam_phone) if fam_phone else None,
         abha_ref=(op.get("abha_ref") or None), consent_at=_parse_dt(consent.get("given_at"), utcnow()),
         consent_method=method, consent_language=lang, assisted=method == "assisted",
         gravida=gravida, high_risk_history=bool(op.get("high_risk_history", False)),
-        td_status=td_status, ifa_tablets=ifa_tabs, birth_doses=[],
+        td_status=td_status, ifa_tablets=ifa_tabs, birth_doses=[], baby_weights=[], immunisations=[],
         edd_date=edd_dt, birth_plan=birth_plan,
     )
     db.add(w)
@@ -414,6 +425,8 @@ def record_visit(db: Session, actor: User, op: dict) -> tuple[Visit, bool]:
     baby_resp_rate = _int(op.get("baby_resp_rate")) if visit_type == "pnc" else None
     kmc_started = bool(op.get("kmc_started", False)) if visit_type == "pnc" else False
     jaundice_seen = bool(op.get("jaundice_seen", False)) if visit_type == "pnc" else False
+    bw_visit = round(float(op["baby_weight_kg"]), 2) if visit_type == "pnc" and isinstance(op.get("baby_weight_kg"), (int, float)) and not isinstance(op.get("baby_weight_kg"), bool) and 0.4 <= float(op["baby_weight_kg"]) <= 12.0 else None
+    imm_given = sorted({x for x in (op.get("immunisations_given") or []) if x in ("opv1", "penta1", "rota1", "ipv1", "opv2", "penta2", "measles1")})
     att_raw = op.get("attachment_b64")
     attachment_b64 = None
     if isinstance(att_raw, str) and att_raw.startswith(("data:image/jpeg;base64,", "data:image/png;base64,", "data:image/webp;base64,")) and len(att_raw) <= 220000:
@@ -426,7 +439,7 @@ def record_visit(db: Session, actor: User, op: dict) -> tuple[Visit, bool]:
         temp_c=temp_c, pulse=pulse, spo2=spo2, urine_protein=urine_protein,
         baby_temp_c=baby_temp_c, baby_resp_rate=baby_resp_rate, jaundice_seen=jaundice_seen,
     )
-    prob = ml_assist.probability(woman.age, weeks, sys_, dia, hb, symptoms)
+    prob = ml_assist.probability(woman.age, weeks, sys_, dia, hb, symptoms, temp_c=temp_c, pulse=pulse, spo2=spo2, urine_protein=urine_protein)
     if prob is not None and prob >= 0.5 and a.level == "low":
         # the model may only raise concern: send to a human, never downgrade a rule result
         a.reasons.append({"code": "model_flag", "points": 0, "severity": "info", "params": {"p": round(prob, 2)}})
@@ -463,6 +476,7 @@ def record_visit(db: Session, actor: User, op: dict) -> tuple[Visit, bool]:
         weeks=weeks, bp_sys=sys_, bp_dia=dia, hb=hb,
         temp_c=temp_c, pulse=pulse, spo2=spo2, urine_protein=urine_protein,
         baby_temp_c=baby_temp_c, baby_resp_rate=baby_resp_rate, kmc_started=kmc_started, jaundice_seen=jaundice_seen,
+        baby_weight_kg=bw_visit, immunisations_given=imm_given,
         attachment_b64=attachment_b64,
         symptoms=sorted(set(symptoms)), entered_via=via,
         readback_confirmed=readback, assisted=bool(op.get("assisted")),
@@ -480,6 +494,12 @@ def record_visit(db: Session, actor: User, op: dict) -> tuple[Visit, bool]:
         woman.td_status = td_dose
     if birth_doses_given:
         woman.birth_doses = sorted(set(woman.birth_doses or []) | set(birth_doses_given))
+    if bw_visit is not None:
+        wlist = list(woman.baby_weights or [])
+        wlist.append({"date": iso(visit_date), "day": postpartum_days, "kg": bw_visit})
+        woman.baby_weights = wlist[-20:]
+    if imm_given:
+        woman.immunisations = sorted(set(woman.immunisations or []) | set(imm_given))
     if visit_type == "anc" and weeks and woman.edd_date is None:
         woman.edd_date = visit_date + timedelta(weeks=max(0, 40 - weeks))
     if visit_type == "pnc" and woman.delivery_date is None:
@@ -505,6 +525,7 @@ def record_visit(db: Session, actor: User, op: dict) -> tuple[Visit, bool]:
             phc_id=woman.phc_id,
             due_at=now + timedelta(minutes=sla_minutes),
             escalated_at=now if away_fru else None,
+            teleconsult_url=f"{get_settings().teleconsult_base_url.rstrip('/')}/asha-saathi-{secrets.token_hex(6)}",
         )
         db.add(ref)
         db.flush()
@@ -539,6 +560,8 @@ def record_visit(db: Session, actor: User, op: dict) -> tuple[Visit, bool]:
             amb = ambulance.prompt_108(True)
             audit.log(db, None, "ambulance_prompted", "visit", h, {"number": amb["number"], "auto_dispatch": False})
             queue_sms(db, decrypt(woman.phone_enc), render("call_108", woman.consent_language, code=woman.code), "call_108", h)
+            if getattr(woman, "family_phone_enc", None):
+                queue_sms(db, decrypt(woman.family_phone_enc), render("family_108", woman.consent_language, code=woman.code), "family_108", h)
     return v, True
 
 
@@ -565,16 +588,27 @@ def decide_referral(db: Session, officer: User, referral_id: int, decision: str,
     if decision == "approve":
         ref.status = "approved"
         ref.outcome = "awaiting_arrival"
+        ref.fru_token = ref.fru_token or secrets.token_urlsafe(18)
+        ref.teleconsult_url = ref.teleconsult_url or f"{get_settings().teleconsult_base_url.rstrip('/')}/asha-saathi-{secrets.token_hex(6)}"
         ref.external_ref = phc.submit_referral({
             "referral_id": ref.id,
             "woman_code": w.code,
             "critical": v.critical,
+            "visit_type": v.visit_type,
             "bp_sys": v.bp_sys,
             "bp_dia": v.bp_dia,
             "hb": v.hb,
+            "temp_c": v.temp_c,
+            "pulse": v.pulse,
+            "spo2": v.spo2,
+            "urine_protein": v.urine_protein,
+            "baby_temp_c": v.baby_temp_c,
+            "baby_resp_rate": v.baby_resp_rate,
             "note": ref.decision_note,
         })
         queue_sms(db, decrypt(w.phone_enc), render("referred", w.consent_language, code=w.code, facility=facility), "referred", h)
+        if getattr(w, "family_phone_enc", None):
+            queue_sms(db, decrypt(w.family_phone_enc), render("family_referred", w.consent_language, code=w.code, facility=facility), "family_referred", h)
         queue_sms(db, decrypt(asha.phone_enc), render("asha_referred", asha.language, code=w.code, facility=facility), "asha_referred", h)
     else:
         ref.status = "rejected"
@@ -600,14 +634,14 @@ def record_referral_outcome(db: Session, actor: User, referral_id: int, outcome:
     ref = db.get(Referral, referral_id)
     if ref is None:
         raise OpError("not_found", "Referral not found.", 404)
-    if actor.role == "officer" and ref.phc_id != actor.phc_id:
+    if (actor.role == "officer" or (actor.role == "fru_staff" and actor.phc_id is not None)) and ref.phc_id != actor.phc_id:
         raise OpError("not_found", "Referral not found.", 404)
     if actor.role == "asha":
         if ref.woman.asha_id != actor.id:
             raise OpError("forbidden", "This referral does not belong to your list.", 403)
         if outcome not in ("arrived", "referred_fru", "delivered"):
             raise OpError("forbidden", "ASHAs can mark arrived, referred to FRU, or delivered.", 403)
-    elif actor.role not in ("officer", "admin"):
+    elif actor.role not in ("officer", "admin", "fru_staff"):
         raise OpError("forbidden", "Not allowed.", 403)
 
     if ref.status != "approved":
@@ -627,11 +661,11 @@ def record_transport(db: Session, actor: User, referral_id: int, transport_statu
     ref = db.get(Referral, referral_id)
     if ref is None:
         raise OpError("not_found", "Referral not found.", 404)
-    if actor.role == "officer" and ref.phc_id != actor.phc_id:
+    if (actor.role == "officer" or (actor.role == "fru_staff" and actor.phc_id is not None)) and ref.phc_id != actor.phc_id:
         raise OpError("not_found", "Referral not found.", 404)
     if actor.role == "asha" and ref.woman.asha_id != actor.id:
         raise OpError("forbidden", "This referral does not belong to your list.", 403)
-    if actor.role not in ("asha", "officer", "admin"):
+    if actor.role not in ("asha", "officer", "admin", "fru_staff"):
         raise OpError("forbidden", "Not allowed.", 403)
     if transport_status not in ("requested", "assigned", "en_route", "arrived"):
         raise OpError("validation", "Invalid transport status.")
@@ -742,6 +776,146 @@ def nhm_claims_summary(db: Session, actor: User, days: int = 30, asha_id: int | 
         "estimated_incentive_inr": estimated_inr,
         "disclaimer": "Illustrative NHM ASHA activity tally only; state/district rates and MCP verification apply.",
     }
+
+
+def set_teleconsult_url(db: Session, actor: User, referral_id: int, custom_url: str | None = None) -> Referral:
+    ref = db.get(Referral, referral_id)
+    if ref is None:
+        raise OpError("not_found", "Referral not found.", 404)
+    if actor.role == "officer" and ref.phc_id != actor.phc_id:
+        raise OpError("not_found", "Referral not found.", 404)
+    if actor.role == "asha" and ref.woman.asha_id != actor.id:
+        raise OpError("forbidden", "This referral does not belong to your list.", 403)
+    if actor.role not in ("asha", "officer", "admin"):
+        raise OpError("forbidden", "Not allowed.", 403)
+    url = (custom_url or "").strip()
+    if url and not url.startswith(("https://", "http://")):
+        raise OpError("validation", "Teleconsult URL must start with https:// or http://")
+    if not url:
+        url = f"{get_settings().teleconsult_base_url.rstrip('/')}/asha-saathi-{secrets.token_hex(6)}"
+    ref.teleconsult_url = url[:255]
+    h = subject_hash(ref.woman.code)
+    audit.log(db, actor, "teleconsult_ready", "referral", h, {"referral_id": ref.id})
+    events.queue_notify(db, ref.phc_id)
+    return ref
+
+
+def fru_pass_view(db: Session, fru_token: str) -> dict:
+    tok = (fru_token or "").strip()
+    if len(tok) < 12:
+        raise OpError("not_found", "Arrival pass not found.", 404)
+    ref = db.execute(select(Referral).where(Referral.fru_token == tok)).scalar_one_or_none()
+    if ref is None or ref.status != "approved":
+        raise OpError("not_found", "Arrival pass not found or inactive.", 404)
+    w, v = ref.woman, ref.visit
+    phc_row = db.get(PHC, ref.phc_id)
+    return {
+        "referral_id": ref.id,
+        "external_ref": ref.external_ref,
+        "woman_code": w.code,
+        "age": w.age,
+        "village": w.village.name if w.village else None,
+        "phc_name": phc_row.name if phc_row else "PHC",
+        "fru_name": phc_row.fru_name if phc_row else "",
+        "risk_level": v.risk_level,
+        "critical": v.critical,
+        "reasons": v.reasons,
+        "bp": f"{v.bp_sys}/{v.bp_dia}" if v.bp_sys else None,
+        "hb": v.hb,
+        "temp_c": v.temp_c,
+        "pulse": v.pulse,
+        "spo2": v.spo2,
+        "urine_protein": v.urine_protein,
+        "visit_type": v.visit_type,
+        "decision_note": ref.decision_note,
+        "transport_status": ref.transport_status or "none",
+        "outcome": ref.outcome or "awaiting_arrival",
+        "outcome_note": ref.outcome_note or "",
+        "attachment_b64": v.attachment_b64,
+    }
+
+
+def fru_pass_checkin(db: Session, fru_token: str, outcome: str = "arrived", note: str = "") -> dict:
+    tok = (fru_token or "").strip()
+    ref = db.execute(select(Referral).where(Referral.fru_token == tok)).scalar_one_or_none()
+    if ref is None or ref.status != "approved":
+        raise OpError("not_found", "Arrival pass not found or inactive.", 404)
+    if outcome not in ("arrived", "treated_phc", "referred_fru", "delivered"):
+        raise OpError("validation", "Invalid outcome.")
+    now = utcnow()
+    ref.transport_status = "arrived"
+    ref.transport_updated_at = now
+    ref.outcome = outcome
+    if note.strip():
+        ref.outcome_note = note.strip()[:300]
+    ref.outcome_at = now
+    h = subject_hash(ref.woman.code)
+    audit.log(db, None, "fru_pass_checkin", "referral", h, {"referral_id": ref.id, "outcome": outcome})
+    events.queue_notify(db, ref.phc_id)
+    return fru_pass_view(db, tok)
+
+
+def nhm_claims_register(db: Session, actor: User, days: int = 30) -> dict:
+    """De-identified itemized NHM activity ledger rows for ASHA printable claim register."""
+    summary = nhm_claims_summary(db, actor, days=days)
+    now = utcnow()
+    since = now - timedelta(days=days)
+    wq = select(Woman)
+    vq = select(Visit).join(Woman, Woman.id == Visit.woman_id).where(Visit.visit_date >= since)
+    rq = select(Referral).join(Visit, Visit.id == Referral.visit_id).where(Referral.created_at >= since, Referral.status == "approved")
+    if actor.role == "asha":
+        wq = wq.where(Woman.asha_id == actor.id)
+        vq = vq.where(Woman.asha_id == actor.id)
+        rq = rq.join(Woman, Woman.id == Referral.woman_id).where(Woman.asha_id == actor.id)
+    elif actor.role == "officer":
+        wq = wq.where(Woman.phc_id == actor.phc_id)
+        vq = vq.where(Woman.phc_id == actor.phc_id)
+        rq = rq.where(Referral.phc_id == actor.phc_id)
+
+    items = []
+    for w in db.execute(wq).scalars().all():
+        anc_n = db.execute(select(func.count(Visit.id)).where(Visit.woman_id == w.id, Visit.visit_type == "anc")).scalar_one()
+        if anc_n >= 4 and w.last_visit_at and w.last_visit_at >= since:
+            items.append({"woman_code": w.code, "category": "4+ ANC Complete", "date": iso(w.last_visit_at), "amount_inr": 300})
+        if w.delivery_date and w.delivery_date >= since:
+            items.append({"woman_code": w.code, "category": "Delivery Follow-up", "date": iso(w.delivery_date), "amount_inr": 600})
+    for v in db.execute(vq).scalars().all():
+        if v.visit_type == "pnc":
+            lbl = "HBNC Visit" if v.postpartum_days is None else f"HBNC Day {v.postpartum_days}"
+            items.append({"woman_code": v.woman.code, "category": lbl, "date": iso(v.visit_date), "amount_inr": 250})
+    for r in db.execute(rq).scalars().all():
+        if r.outcome in ("arrived", "treated_phc", "referred_fru", "delivered"):
+            items.append({"woman_code": r.woman.code, "category": "Timely High-Risk Arrival", "date": iso(r.outcome_at or r.decided_at), "amount_inr": 150})
+    items.sort(key=lambda x: x["date"] or "", reverse=True)
+    return {"summary": summary, "items": items}
+
+
+def hmis_monthly_rows(db: Session, actor: User, days: int = 30) -> list[dict]:
+    """De-identified per-PHC monthly HMIS / RCH aggregate rows."""
+    since = utcnow() - timedelta(days=days)
+    pq = select(PHC).order_by(PHC.id)
+    if actor.role == "officer":
+        pq = pq.where(PHC.id == actor.phc_id)
+    out = []
+    for p in db.execute(pq).scalars().all():
+        women = db.execute(select(Woman).where(Woman.phc_id == p.id)).scalars().all()
+        visits = db.execute(select(Visit).join(Woman, Woman.id == Visit.woman_id).where(Woman.phc_id == p.id, Visit.visit_date >= since)).scalars().all()
+        refs = db.execute(select(Referral).where(Referral.phc_id == p.id, Referral.created_at >= since)).scalars().all()
+        anc_n = sum(1 for v in visits if v.visit_type == "anc")
+        pnc_n = sum(1 for v in visits if v.visit_type == "pnc")
+        hr_n = sum(1 for v in visits if v.risk_level == "high")
+        del_n = sum(1 for w in women if w.delivery_date and w.delivery_date >= since)
+        lbw_n = sum(1 for w in women if w.delivery_date and w.delivery_date >= since and w.birth_weight_kg is not None and w.birth_weight_kg < 2.5)
+        app_n = sum(1 for r in refs if r.status == "approved")
+        arr_n = sum(1 for r in refs if r.outcome in ("arrived", "treated_phc", "referred_fru", "delivered"))
+        esc_n = sum(1 for r in refs if r.escalated_at is not None)
+        out.append({
+            "phc_id": p.id, "phc_name": p.name, "block": p.block, "district": p.district,
+            "registered_women": len(women), "anc_visits": anc_n, "pnc_hbnc_visits": pnc_n,
+            "high_risk_visits": hr_n, "deliveries": del_n, "lbw_babies": lbw_n,
+            "referrals_approved": app_n, "referrals_arrived": arr_n, "referrals_escalated": esc_n,
+        })
+    return out
 
 
 def escalate_overdue(db: Session) -> int:
