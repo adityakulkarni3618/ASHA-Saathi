@@ -34,16 +34,23 @@ def model_info() -> dict | None:
         return None
 
 
-def features(age, weeks, sys, dia, hb, symptoms) -> list[float]:
+_PROT_CODE = {"nil": 0.0, "trace": 0.5, "+1": 1.0, "+2": 2.0}
+
+
+def features(age, weeks, sys, dia, hb, symptoms, temp_c=None, pulse=None, spo2=None, urine_protein=None) -> list[float]:
     s = set(symptoms or [])
-    return [age or 0, weeks or 0, sys or 0, dia or 0, hb or 0] + [1.0 if x in s else 0.0 for x in ALL_SYMPTOMS]
+    base = [
+        age or 0, weeks or 0, sys or 0, dia or 0, hb or 0,
+        temp_c or 37.0, pulse or 80, spo2 or 98, _PROT_CODE.get(urine_protein or "", 0.0),
+    ]
+    return base + [1.0 if x in s else 0.0 for x in ALL_SYMPTOMS]
 
 
-def probability(age, weeks, sys, dia, hb, symptoms) -> float | None:
+def probability(age, weeks, sys, dia, hb, symptoms, temp_c=None, pulse=None, spo2=None, urine_protein=None) -> float | None:
     model = _load()
     if model is None:
         return None
     try:
-        return float(model.predict_proba([features(age, weeks, sys, dia, hb, symptoms)])[0][1])
+        return float(model.predict_proba([features(age, weeks, sys, dia, hb, symptoms, temp_c, pulse, spo2, urine_protein)])[0][1])
     except Exception:
         return None
