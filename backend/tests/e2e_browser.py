@@ -60,6 +60,7 @@ def main():
             page.fill("input[autocomplete='current-password']", "demo1234")
             page.click("button:has-text('लॉग इन'), button:has-text('Sign in')")
             page.wait_for_selector("text=Demo ASHA One")
+            page.wait_for_load_state("networkidle")
             assert page.locator("header .btn-signout").is_visible()
             assert page.locator(".bio-card").count() == 0
 
@@ -99,6 +100,12 @@ def main():
             page.click("nav.bottom a[href='#/']")
             page.wait_for_selector("text=New visit")
             page.wait_for_selector(".claims-card")
+            page.click("button.btn-pocket-guide")
+            page.wait_for_selector("text=Offline Clinical Pocket Reference")
+            page.click("dialog button:has-text('Close')")
+            page.click("button.btn-claim-register")
+            page.wait_for_selector("text=Monthly ASHA NHM Claim Voucher")
+            page.click("dialog button:has-text('Close')")
             page.click("nav.bottom a[href='#/beat']")
             page.wait_for_selector("text=Today's Village Beat")
             page.click("nav.bottom a[href='#/']")
@@ -163,6 +170,7 @@ def main():
             page.locator("main input[type='password']").fill("1234")
             page.click("main button:has-text('Unlock')")
             page.wait_for_selector("text=Demo ASHA One")
+            page.wait_for_load_state("networkidle")
 
             # Go offline and record a second visit with Preventive Care (IFA, Calcium, Td-1)
             ctx_asha.set_offline(True)
@@ -252,6 +260,7 @@ def main():
             opage.click("a[href='#/referred']")
             opage.wait_for_selector("text=KavyaE2E")
             opage.click("button.case-card:has-text('KavyaE2E')")
+            opage.wait_for_selector("text=Teleconsult & FRU Arrival Pass")
             opage.click("button:has-text('En Route')")
             opage.wait_for_selector("text=Transport stage updated")
             opage.click("button:has-text('Save outcome')")
@@ -268,6 +277,7 @@ def main():
 
             opage.click("a[href='#/stats']")
             opage.wait_for_selector("text=30-Day NHM & HBNC Claim Activity", timeout=10000)
+            opage.wait_for_selector("button:has-text('HMIS Monthly CSV')", timeout=5000)
             opage.wait_for_selector("text=PHC & Block Performance", timeout=10000)
             assert opage.locator("svg.trend-chart").count() == 1
             assert opage.locator(".sla-gauge-card").count() == 1
@@ -297,6 +307,9 @@ def main():
             apage.click("a[href='#/admin']")
             apage.wait_for_selector("text=Offline Sync Batch Diagnostics", timeout=10000)
             apage.wait_for_selector("text=System Readiness & Adapters", timeout=10000)
+            apage.click("button:has-text('DLT SMS Check')")
+            apage.wait_for_selector("text=DLT SMS Template Validator", timeout=5000)
+            apage.click("dialog button:has-text('Close')")
             apage.click("button:has-text('Run Live Adapter Probe')")
             apage.wait_for_selector("text=SMS (mock)", timeout=5000)
             apage.click("tr:has-text('asha2') button:has-text('Revoke')")
