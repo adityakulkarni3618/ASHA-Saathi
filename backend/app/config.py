@@ -72,6 +72,7 @@ class Settings(BaseSettings):
 
     # Optional second-opinion model (trained by ml/train_model.py). It can only raise concern.
     risk_model_path: str = "ml/model.joblib"
+    teleconsult_base_url: str = "https://meet.jit.si"
 
     seed_on_start: bool = False
     cors_origins: str = ""  # comma separated; empty = same-origin only

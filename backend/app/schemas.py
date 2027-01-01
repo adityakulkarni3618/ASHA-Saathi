@@ -36,6 +36,7 @@ class WomanOp(BaseModel):
     age: int
     village_id: int | None = None
     phone: str | None = Field(default=None, max_length=20)
+    family_phone: str | None = Field(default=None, max_length=20)
     abha_ref: str | None = Field(default=None, max_length=40)
     gravida: int | None = Field(default=None, ge=1, le=20)
     high_risk_history: bool = False
@@ -66,6 +67,8 @@ class VisitOp(BaseModel):
     baby_resp_rate: int | None = None
     kmc_started: bool = False
     jaundice_seen: bool = False
+    baby_weight_kg: float | None = Field(default=None, ge=0.4, le=12.0)
+    immunisations_given: list[Literal["opv1", "penta1", "rota1", "ipv1", "opv2", "penta2", "measles1"]] = Field(default_factory=list, max_length=7)
     attachment_b64: str | None = Field(default=None, max_length=220000)
     symptoms: list[str] = Field(default_factory=list, max_length=20)
     ifa_given: int | None = Field(default=None, ge=0, le=360)
@@ -143,7 +146,7 @@ class UserCreateIn(BaseModel):
     username: str = Field(min_length=3, max_length=60)
     password: str = Field(min_length=8, max_length=200)
     full_name: str = Field(min_length=2, max_length=120)
-    role: Literal["asha", "officer", "admin"]
+    role: Literal["asha", "officer", "admin", "fru_staff"]
     phc_id: int | None = None
     phone: str | None = Field(default=None, max_length=20)
     language: Literal["mr", "hi", "en"] = "mr"
@@ -233,7 +236,7 @@ class ProfilePatchIn(BaseModel):
 
 
 class InviteCreateIn(BaseModel):
-    role: Literal["asha", "officer"] = "asha"
+    role: Literal["asha", "officer", "fru_staff"] = "asha"
     phc_id: int
     expires_days: int = Field(default=7, ge=1, le=90)
 
@@ -300,6 +303,15 @@ class WhatsAppInboundIn(BaseModel):
     text: str = Field(max_length=400)
 
     model_config = {"populate_by_name": True}
+
+
+class TeleconsultIn(BaseModel):
+    teleconsult_url: str | None = Field(default=None, max_length=255)
+
+
+class FruCheckinIn(BaseModel):
+    outcome: Literal["arrived", "treated_phc", "referred_fru", "delivered"] = "arrived"
+    note: str = Field(default="", max_length=300)
 
 
 
