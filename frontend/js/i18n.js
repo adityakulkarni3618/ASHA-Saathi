@@ -8,7 +8,7 @@ export async function initI18n() {
   const entries = await Promise.all(
     ["en", "mr", "hi"].map(async (code) => {
       try {
-        const res = await fetch(`/i18n/${code}.json?v=34`, { cache: "force-cache" });
+        const res = await fetch(`/i18n/${code}.json?v=35`, { cache: "force-cache" });
         if (!res.ok) return [code, {}];
         return [code, await res.json()];
       } catch {

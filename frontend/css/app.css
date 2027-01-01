@@ -614,3 +614,7 @@ html[data-theme="dark"] .login-card {
 .plan-grid { display: grid; grid-template-columns: 1fr; gap: .35rem; margin: .4rem 0; }
 @media (min-width: 520px) { .plan-grid { grid-template-columns: 1fr 1fr; } }
 .claims-card { flex-direction: column; align-items: stretch; gap: .45rem; border-left: 4px solid var(--marigold); margin-top: .85rem; }
+.hbnc-strip { display: flex; flex-wrap: wrap; gap: .32rem; }
+.hbnc-pill { font-size: .78rem; }
+.pocket-grid, .diff-grid { display: grid; grid-template-columns: 1fr; gap: .55rem; }
+@media (min-width: 520px) { .pocket-grid, .diff-grid { grid-template-columns: 1fr 1fr; } }

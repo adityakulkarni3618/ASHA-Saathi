@@ -13,6 +13,7 @@ const root = document.getElementById("app");
 const ctx = { user: null, lastResult: null, installPrompt: null, go: (p) => { location.hash = "#" + p; }, render: () => route() };
 
 const OFFICER_TABS = [["/queue", "Review queue"], ["/referred", "Referred"], ["/fru", "FRU Desk"], ["/reviewed", "Reviewed"], ["/watch", "Watchlist"], ["/audit", "Audit"], ["/stats", "Stats"]];
+const FRU_TABS = [["/fru", "FRU Desk"]];
 const ASHA_TABS = [["/", "nav_home", "home"], ["/beat", "nav_beat", "map"], ["/women", "nav_women", "users"], ["/sync", "nav_sync", "sync"]];
 
 function getTheme() {
@@ -85,7 +86,7 @@ async function openProfileDialog() {
   const u = ctx.user;
   if (!u) return;
   const bioPaired = await kvGet("bio_pairing").catch(() => null);
-  const roleKey = u.role === "asha" ? "role_asha" : (u.role === "officer" ? "role_officer" : "role_admin");
+  const roleKey = u.role === "asha" ? "role_asha" : (u.role === "officer" ? "role_officer" : (u.role === "fru_staff" ? "role_fru_staff" : "role_admin"));
   const initial = (u.full_name || u.username || "?").trim().charAt(0).toUpperCase();
   const langSelect = h("select", {
     class: "input",
@@ -269,7 +270,7 @@ function header() {
   return h("header", { class: "top no-print" },
     h("a", { href: "#/", class: "brand" },
       h("img", { src: "/icons/icon-192.png", alt: "", width: 26, height: 26 }),
-      h("span", null, user && user.role !== "asha" ? "ASHA Saathi · PHC" : t("app_name")),
+      h("span", null, user && user.role === "fru_staff" ? "ASHA Saathi · FRU" : (user && user.role !== "asha" ? "ASHA Saathi · PHC" : t("app_name"))),
       user?.role === "asha" ? chip() : null),
     h("div", { class: "hdr-actions" },
       h("button", {
@@ -366,7 +367,7 @@ function nav() {
         uiIcon(ico),
         h("span", { class: "nav-label" }, t(k) + (p === "/sync" && state.pending + state.failed ? ` (${state.pending + state.failed})` : "")))));
   }
-  const tabs = ctx.user.role === "admin" ? [...OFFICER_TABS, ["/outbox", "SMS outbox"], ["/simulator", "Phone Sim"], ["/admin", "Admin"]] : OFFICER_TABS;
+  const tabs = ctx.user.role === "fru_staff" ? FRU_TABS : (ctx.user.role === "admin" ? [...OFFICER_TABS, ["/outbox", "SMS outbox"], ["/simulator", "Phone Sim"], ["/admin", "Admin"]] : OFFICER_TABS);
   return initTabGlide(h("nav", { class: "tabs no-print" }, tabs.map(([p, label]) => h("a", { href: "#" + p, class: path === p ? "on" : "" }, label))));
 }
 function paint(body, isSkel = false) {
@@ -417,7 +418,7 @@ function loginView() {
     await saveSession(r); ctx.user = r.user;
     if (r.user.role !== "asha") setLang("en");
     if (r.user.role === "asha") { await refreshFromServer(); startSync(); }
-    const target = r.user.role === "asha" ? "/" : "/queue";
+    const target = r.user.role === "asha" ? "/" : (r.user.role === "fru_staff" ? "/fru" : "/queue");
     const goTarget = () => { if (location.hash === "#" + target) route(); else ctx.go(target); };
     if (rememberBio) {
       const res = await playBiometricSequence({
@@ -614,6 +615,7 @@ async function route() {
   const params = new URLSearchParams(qs || "");
   try {
     if (path === "/status") return paint(statusPage(ctx));
+    if (path === "/fru-pass") return paint(fruPassPage(ctx, arg));
     if (!ctx.user) { if (path !== "/login") return ctx.go("/login"); return paint(loginView()); }
     const asha = ctx.user.role === "asha";
     if (asha && isVaultLocked()) return paint(unlockView());
@@ -621,6 +623,8 @@ async function route() {
     if (asha) {
       view = ({ "/": () => A.home(ctx), "/beat": () => A.beatView(ctx), "/women": () => A.womenList(ctx, params.get("filter")), "/woman": () => A.womanDetail(ctx, arg), "/register": () => A.register(ctx),
         "/visit": () => A.visitForm(ctx, arg), "/result": () => A.result(ctx), "/sync": () => A.syncPage(ctx) })[path];
+    } else if (ctx.user.role === "fru_staff") {
+      view = ({ "/": () => O.fruDesk(ctx), "/fru": () => O.fruDesk(ctx) })[path];
     } else {
       view = ({ "/": () => O.queue(ctx, "pending"), "/queue": () => O.queue(ctx, "pending"), "/referred": () => O.queue(ctx, "approved"), "/fru": () => O.fruDesk(ctx), "/reviewed": () => O.queue(ctx, "rejected"),
         "/watch": () => O.watchlist(ctx), "/audit": () => O.auditView(), "/stats": () => O.stats(ctx),
