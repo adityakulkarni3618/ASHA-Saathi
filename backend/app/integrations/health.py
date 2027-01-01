@@ -142,3 +142,37 @@ def probe_adapters(live: bool = True) -> dict:
             report["sms"]["error"] = type(exc).__name__
 
     return report
+
+
+def validate_dlt_templates() -> dict:
+    """Inspect all SMS templates for DLT compliance readiness (length, encoding segments, placeholders)."""
+    import re
+    from .. import sms_templates
+
+    s = get_settings()
+    sample = {"code": "ABCD2345", "facility": "Demo PHC", "note": "Rest", "phc": "Demo PHC", "minutes": 30}
+    items = []
+    for key, variants in sms_templates.T.items():
+        for lang, raw in variants.items():
+            rendered = raw.format(**sample)
+            is_ascii = all(ord(c) < 128 for c in rendered)
+            seg_len = 160 if is_ascii else 70
+            segments = max(1, (len(rendered) + seg_len - 1) // seg_len)
+            placeholders = sorted(set(re.findall(r"\{(\w+)\}", raw)))
+            ok = len(rendered) <= 320
+            items.append({
+                "key": key,
+                "lang": lang,
+                "chars": len(rendered),
+                "encoding": "GSM-7" if is_ascii else "UCS-2",
+                "segments": segments,
+                "placeholders": placeholders,
+                "ok": ok,
+            })
+    return {
+        "sms_provider": s.sms_provider,
+        "msg91_sender_id": s.msg91_sender_id or "",
+        "msg91_template_configured": bool(s.msg91_template_id),
+        "templates": items,
+        "all_valid": all(x["ok"] for x in items),
+    }

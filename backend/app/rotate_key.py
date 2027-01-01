@@ -66,6 +66,8 @@ def rotate(db, old_secret: str, new_secret: str) -> dict:
             if plain:
                 w.phone_hash = _hmac_for(new_secret, plain)
             counts["women"] += 1
+        if getattr(w, "family_phone_enc", None):
+            _, w.family_phone_enc = _re_enc(w.family_phone_enc)
 
     for c in db.execute(select(ConsentRecord)).scalars():
         if c.subject_hash in code_map:

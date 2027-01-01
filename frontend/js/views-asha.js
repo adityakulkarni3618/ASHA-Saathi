@@ -92,6 +92,51 @@ function localClaimsSummary(women) {
     estimated_incentive_inr: anc4 * 300 + pncVisits * 250 + deliveries * 600 + timelyArr * 150,
   };
 }
+function openPocketGuideDialog() {
+  const cards = [
+    ["pg_vitals_t", "pg_vitals_b"],
+    ["pg_anc_t", "pg_anc_b"],
+    ["pg_kmc_t", "pg_kmc_b"],
+    ["pg_sup_t", "pg_sup_b"],
+  ];
+  const dlg = h("dialog", { class: "dialog" },
+    h("h2", null, "📖 " + t("pocket_guide_title")),
+    h("div", { class: "pocket-grid" }, cards.map(([tk, bk]) =>
+      h("div", { class: "card", style: "flex-direction:column;align-items:stretch;gap:.25rem;margin:0" },
+        h("strong", { style: "color:var(--brand)" }, t(tk)),
+        h("p", { class: "small muted", style: "margin:0" }, t(bk))))),
+    h("div", { class: "row", style: "margin-top:.75rem" },
+      h("button", { type: "button", class: "btn btn-primary", onclick: () => dlg.close() }, t("close"))));
+  dlg.addEventListener("close", () => dlg.remove());
+  document.body.append(dlg);
+  dlg.showModal();
+}
+async function openClaimsRegisterDialog(women, localSummary) {
+  let reg = null;
+  if (state.online) {
+    try { reg = await api("/api/field/claims/register"); } catch {}
+  }
+  const items = reg?.items || women.filter((w) => w.delivery_date).map((w) => ({
+    woman_code: w.code, category: t("claims_del"), date: w.delivery_date, amount_inr: 600,
+  }));
+  const sum = reg?.summary || localSummary;
+  const dlg = h("dialog", { class: "dialog print-slip" },
+    h("h2", null, "📋 " + t("claims_register_title")),
+    h("p", { class: "muted small" }, `${t("claims_est", { n: sum.estimated_incentive_inr })} · ${t("claims_note")}`),
+    items.length ? h("table", { class: "table" },
+      h("thead", null, h("tr", null, ["Code", "Activity", "Date", "INR"].map((x) => h("th", null, x)))),
+      h("tbody", null, items.slice(0, 30).map((it) => h("tr", null,
+        h("td", { class: "mono small" }, prettyCode(it.woman_code)),
+        h("td", { class: "small" }, it.category),
+        h("td", { class: "small" }, fmtDate(it.date)),
+        h("td", { class: "num" }, "₹" + it.amount_inr))))) : h("p", { class: "empty" }, t("no_women")),
+    h("div", { class: "row no-print", style: "margin-top:.75rem" },
+      h("button", { type: "button", class: "btn btn-secondary", onclick: () => window.print() }, t("print_card")),
+      h("button", { type: "button", class: "btn btn-quiet", onclick: () => dlg.close() }, t("close"))));
+  dlg.addEventListener("close", () => dlg.remove());
+  document.body.append(dlg);
+  dlg.showModal();
+}
 const rank = (w) => (w.last_level === "high" ? 0 : w.last_uncertain ? 1 : w.last_level === "watch" ? 2 : 3);
 const statusLabel = (w) => (w.local && w.status === "Registered" ? t("st_local") : t("st_" + w.status));
 const needsAttention = (w) => w.last_level === "high" || w.last_level === "watch" || w.last_uncertain;
@@ -204,12 +249,15 @@ export async function home(ctx) {
       h("span", { class: "chip" }, `${t("claims_pnc")}: ${claims.hbnc_pnc_visits}`),
       h("span", { class: "chip" }, `${t("claims_del")}: ${claims.deliveries_recorded}`),
       h("span", { class: "chip" }, `${t("claims_ref")}: ${claims.referrals_arrived}`)),
-    h("p", { class: "muted small", style: "margin:0" }, t("claims_note")));
+    h("div", { class: "row", style: "margin:0;justify-content:space-between;align-items:center" },
+      h("p", { class: "muted small", style: "margin:0;flex:1" }, t("claims_note")),
+      h("button", { type: "button", class: "btn btn-quiet btn-claim-register", style: "min-height:36px", onclick: () => openClaimsRegisterDialog(women, claims) }, "🖨️ " + t("claims_register_btn"))));
 
   return h("section", { class: "page" },
     h("div", { class: "row", style: "justify-content:space-between;align-items:center" },
       h("h1", null, t("hello", { name: ctx.user.full_name })),
       h("div", { class: "row", style: "margin:0" },
+        h("button", { type: "button", class: "btn btn-quiet btn-pocket-guide", onclick: () => openPocketGuideDialog() }, "📖 " + t("pocket_guide_btn")),
         h("button", { type: "button", class: "btn btn-quiet btn-tour", onclick: () => openGuidedTour() }, "🎓 " + t("tour_btn")),
         state.online ? h("button", { type: "button", class: "btn btn-quiet btn-refresh-pill", onclick: (e) => withProgress(e.currentTarget, async () => { await refreshFromServer(); ctx.render(); }) }, uiIcon("refresh"), t("refresh_status")) : null)),
     h("div", { class: "mini-stats" },
@@ -355,6 +403,17 @@ export async function womanDetail(ctx, code) {
     dlg.showModal();
   };
   const showTransport = ref && ref.status !== "rejected" && (ref.status === "approved" || last?.risk?.critical);
+  const hbncVisits = w.visits.filter((v) => v.visit_type === "pnc" && v.postpartum_days != null);
+  const hbncMilestones = [1, 3, 7, 14, 21, 28, 42];
+  const hbncCard = w.delivery_date || hbncVisits.length ? h("div", { class: "card", style: "flex-direction:column;align-items:stretch;gap:.4rem" },
+    h("strong", null, "👶 " + t("hbnc_tracker_title")),
+    h("div", { class: "hbnc-strip" }, hbncMilestones.map((d) => {
+      const done = hbncVisits.some((v) => Math.abs((v.postpartum_days ?? -99) - d) <= 1);
+      return h("span", { class: "chip hbnc-pill" + (done ? " ok" : "") }, (done ? "✓ " : "○ ") + t("hbnc_day_lbl", { n: d }));
+    })),
+    w.baby_weights?.length ? h("p", { class: "small muted", style: "margin:0" },
+      `${t("baby_weights_title")}: ` + w.baby_weights.map((bw) => `${bw.day != null ? "D" + bw.day + " " : ""}${bw.kg} kg`).join(" → ")) : null,
+    w.immunisations?.length ? h("div", { class: "chips" }, w.immunisations.map((im) => h("span", { class: "chip ok" }, "💉 " + t("imm_" + im)))) : null) : null;
   return h("section", { class: "page" },
     h("button", { class: "btn btn-quiet no-print", onclick: () => ctx.go("/women") }, "‹ " + t("back")),
     h("h1", null, w.display_name),
@@ -386,6 +445,8 @@ export async function womanDetail(ctx, code) {
         h("span", { class: "chip" + (bp.blood_donor ? " ok" : "") }, (bp.blood_donor ? "✓ " : "○ ") + t("bp_blood")),
         h("span", { class: "chip" + (bp.mcp_card_ready ? " ok" : "") }, (bp.mcp_card_ready ? "✓ " : "○ ") + t("bp_mcp")))) : null,
     ref?.decision_note ? h("p", { class: "note" }, ref.decision_note) : null,
+    ref?.teleconsult_url ? h("a", { class: "btn btn-secondary no-print", href: ref.teleconsult_url, target: "_blank", rel: "noopener noreferrer" }, "🎥 " + t("teleconsult_btn")) : null,
+    hbncCard,
     last ? [riskTile(last.risk, { big: true }), h("p", { class: "advice" }, t("adv_" + last.risk.advice)), reasonList(last.risk.reasons)] : h("p", { class: "empty" }, t("never_visited")),
     showTransport && state.online ? h("div", { class: "card no-print", style: "flex-direction:column;align-items:stretch;gap:.35rem" },
       h("strong", null, "🚑 " + t("transport_title")),
@@ -509,6 +570,7 @@ export async function register(ctx) {
     const age = h("input", { class: "input", type: "number", inputmode: "numeric", min: 10, max: 60 });
     const vil = h("select", { class: "input" }, h("option", { value: "" }, t("choose")), villages.map((v) => h("option", { value: v.id }, v.name)));
     const phone = h("input", { class: "input", type: "tel", inputmode: "tel", autocomplete: "off", maxlength: 15 });
+    const familyPhone = h("input", { class: "input", type: "tel", inputmode: "tel", autocomplete: "off", maxlength: 15 });
     const abha = h("input", { class: "input", autocomplete: "off", maxlength: 20 });
     const gravida = h("input", { class: "input", type: "number", inputmode: "numeric", min: 1, max: 20 });
     let hrHistory = false;
@@ -517,7 +579,9 @@ export async function register(ctx) {
     clear(root).append(
       h("button", { type: "button", class: "btn btn-quiet", onclick: () => stepConsent() }, "‹ " + t("back")),
       h("h1", null, t("details_title")),
-      field(t("name"), name), field(t("age"), age), field(t("village"), vil), field(t("phone"), phone, t("phone_hint")),
+      field(t("name"), name), field(t("age"), age), field(t("village"), vil),
+      field(t("phone"), phone, t("phone_hint")),
+      field(t("family_phone"), familyPhone, t("family_phone_hint")),
       field(t("abha"), abha, null), abhaNote,
       h("button", { type: "button", class: "btn btn-secondary", onclick: (e) => withProgress(e.currentTarget, async () => {
         try { const r = await api("/api/integrations/abdm/lookup?abha=" + encodeURIComponent(abha.value)); if (r.found) { if (r.age) age.value = r.age; abhaNote.textContent = r.age ? t("abha_found", { age: r.age, hb: r.last_hb ?? "–" }) : (r.abha_ref || "OK"); } else abhaNote.textContent = t("abha_none"); }
@@ -532,7 +596,7 @@ export async function register(ctx) {
         if (!(a >= 10 && a <= 60)) { err.textContent = t("v_age"); return; }
         const g = gravida.value ? parseInt(gravida.value, 10) : null;
         const op = await registerWoman({ display_name: name.value.trim(), age: a, village_id: vil.value ? Number(vil.value) : null,
-          villageName: vil.selectedOptions[0]?.textContent && vil.value ? vil.selectedOptions[0].textContent : null, phone: phone.value.trim() || null, abha_ref: abha.value.trim() || null,
+          villageName: vil.selectedOptions[0]?.textContent && vil.value ? vil.selectedOptions[0].textContent : null, phone: phone.value.trim() || null, family_phone: familyPhone.value.trim() || null, abha_ref: abha.value.trim() || null,
           gravida: g && g >= 1 && g <= 20 ? g : null, high_risk_history: hrHistory,
           consent: { given: true, method: consent.mode, language: consent.language, read_back_confirmed: true, given_at: consent.at } });
         stepDone(op);
@@ -665,8 +729,10 @@ export async function visitForm(ctx, preset) {
   const tempIn = num("temp_c", 34, 43, "0.1"), pulseIn = num("pulse", 35, 220), spo2In = num("spo2", 50, 100);
   const uprotSel = h("select", { class: "input", name: "urine_protein", "aria-label": t("urine_protein") },
     [["", "uprot_none"], ["nil", "uprot_nil"], ["trace", "uprot_trace"], ["+1", "uprot_p1"], ["+2", "uprot_p2"]].map(([k, lbl]) => h("option", { value: k }, t(lbl))));
-  const babyTempIn = num("baby_temp_c", 32, 42, "0.1"), babyRespIn = num("baby_resp_rate", 15, 120);
+  const babyTempIn = num("baby_temp_c", 32, 42, "0.1"), babyRespIn = num("baby_resp_rate", 15, 120), babyWtIn = num("baby_weight_kg", 0.4, 12.0, "0.1");
   let kmcStarted = false, jaundiceSeen = false;
+  const immChosen = new Set();
+  const IMMS = ["opv1", "penta1", "rota1", "ipv1", "opv2", "penta2", "measles1"];
   let attachData = null;
   const attachPreview = h("div", { class: "stack" });
   const photoIn = h("input", { type: "file", accept: "image/*", capture: "environment", class: "input", onchange: async (e) => {
@@ -689,8 +755,15 @@ export async function visitForm(ctx, preset) {
   const pncWrap = h("div", { hidden: true },
     field(t("pnc_days"), pncDays),
     h("div", { class: "pair" }, field(t("baby_temp"), babyTempIn), field(t("baby_resp"), babyRespIn)),
+    field(t("baby_weight_visit"), babyWtIn),
     h("label", { class: "choice" }, h("input", { type: "checkbox", onchange: (e) => (kmcStarted = e.target.checked) }), t("kmc_started")),
-    h("label", { class: "choice" }, h("input", { type: "checkbox", onchange: (e) => (jaundiceSeen = e.target.checked) }), t("jaundice_seen")));
+    h("label", { class: "choice" }, h("input", { type: "checkbox", onchange: (e) => (jaundiceSeen = e.target.checked) }), t("jaundice_seen")),
+    h("span", { class: "field-label" }, t("imm_title")),
+    h("div", { class: "chips" }, IMMS.map((im) =>
+      h("button", { type: "button", class: "chip-toggle", "aria-pressed": "false", onclick: (e) => {
+        immChosen.has(im) ? immChosen.delete(im) : immChosen.add(im);
+        e.currentTarget.setAttribute("aria-pressed", immChosen.has(im));
+      } }, t("imm_" + im)))));
   const ifaIn = num("ifa_given", 0, 360);
   const tdSel = h("select", { class: "input", name: "td_dose" },
     [["", "td_none"], ["td1", "td_td1"], ["td2", "td_td2"], ["booster", "td_booster"]].map(([k, lbl]) => h("option", { value: k }, t(lbl))));
@@ -780,13 +853,15 @@ export async function visitForm(ctx, preset) {
         baby_resp_rate: visitType === "pnc" ? val(babyRespIn) : null,
         kmc_started: visitType === "pnc" ? kmcStarted : false,
         jaundice_seen: visitType === "pnc" ? jaundiceSeen : false,
+        baby_weight_kg: visitType === "pnc" ? val(babyWtIn) : null,
+        immunisations_given: visitType === "pnc" ? [...immChosen] : [],
         attachment_b64: attachData,
         ifa_given: val(ifaIn), calcium_given: calcGiven, td_dose: tdSel.value || null,
         birth_doses_given: visitType === "pnc" ? [...birthChosen] : [],
         notes: notesIn.value.trim(),
       };
       if ((v.bp_sys === null) !== (v.bp_dia === null)) { err.textContent = t("v_bp"); return; }
-      if (!inRange(v.weeks, 1, 45) || !inRange(v.postpartum_days, 0, 42) || !inRange(v.bp_sys, 50, 300) || !inRange(v.bp_dia, 30, 200) || !inRange(v.hb, 3, 18) || !inRange(v.temp_c, 34, 43) || !inRange(v.pulse, 35, 220) || !inRange(v.spo2, 50, 100) || !inRange(v.baby_temp_c, 32, 42) || !inRange(v.baby_resp_rate, 15, 120) || !inRange(v.ifa_given, 0, 360) || (v.bp_sys !== null && v.bp_dia >= v.bp_sys)) { err.textContent = t("v_range"); return; }
+      if (!inRange(v.weeks, 1, 45) || !inRange(v.postpartum_days, 0, 42) || !inRange(v.bp_sys, 50, 300) || !inRange(v.bp_dia, 30, 200) || !inRange(v.hb, 3, 18) || !inRange(v.temp_c, 34, 43) || !inRange(v.pulse, 35, 220) || !inRange(v.spo2, 50, 100) || !inRange(v.baby_temp_c, 32, 42) || !inRange(v.baby_resp_rate, 15, 120) || !inRange(v.baby_weight_kg, 0.4, 12) || !inRange(v.ifa_given, 0, 360) || (v.bp_sys !== null && v.bp_dia >= v.bp_sys)) { err.textContent = t("v_range"); return; }
       const { op, risk } = await recordVisit(sel.value, { ...v, symptoms: [...chosen], entered_via: via, readback_confirmed: true, assisted });
       ctx.lastResult = { code: sel.value, id: op.client_uuid, risk };
       if (navigator.onLine) await Promise.race([syncNow(), new Promise((r) => setTimeout(r, 2500))]);
@@ -851,7 +926,24 @@ export async function syncPage(ctx) {
       } }, t("backup_queue")) : null),
     q.length ? h("div", { class: "stack" }, q.map((i) => h("div", { class: "card" + (i.status === "failed" ? " failed" : "") },
       h("strong", null, describe(i)), h("span", { class: "muted small" }, i.status === "failed" ? `${t("sync_failed")}: ${i.error}` : t("queued_state")),
-      i.status === "failed" ? h("div", { class: "row" }, h("button", { class: "btn btn-secondary", onclick: async () => { await retryFailed(); ctx.render(); } }, t("sync_retry")),
+      i.status === "failed" ? h("div", { class: "row" },
+        h("button", { class: "btn btn-secondary", onclick: async () => { await retryFailed(); ctx.render(); } }, t("sync_retry")),
+        h("button", { class: "btn btn-quiet", onclick: async () => {
+          const code = i.op.woman_code || i.op.code;
+          const srv = code ? await womanGet(code).catch(() => null) : null;
+          const dlg = h("dialog", { class: "dialog" },
+            h("h2", null, t("sync_diff_title")),
+            h("div", { class: "diff-grid" },
+              h("div", null, h("strong", { class: "small" }, t("sync_diff_local")), h("pre", { class: "note mono small", style: "white-space:pre-wrap" }, JSON.stringify(i.op, null, 2))),
+              h("div", null, h("strong", { class: "small" }, t("sync_diff_server")), h("pre", { class: "note mono small", style: "white-space:pre-wrap" }, srv ? JSON.stringify({ code: srv.code, status: srv.status, last_level: srv.last_level, delivery_date: srv.delivery_date, next_visit_due: srv.next_visit_due }, null, 2) : "Not found / withdrawn"))),
+            h("div", { class: "row" },
+              h("button", { type: "button", class: "btn btn-primary", onclick: async () => { dlg.close(); await retryFailed(); ctx.render(); } }, t("sync_retry")),
+              h("button", { type: "button", class: "btn btn-danger-quiet", onclick: async () => { dlg.close(); await dismissItem(i.id); ctx.render(); } }, t("sync_dismiss")),
+              h("button", { type: "button", class: "btn btn-quiet", onclick: () => dlg.close() }, t("close"))));
+          dlg.addEventListener("close", () => dlg.remove());
+          document.body.append(dlg);
+          dlg.showModal();
+        } }, t("sync_diff_btn")),
         h("button", { class: "btn btn-quiet", onclick: async () => { await dismissItem(i.id); ctx.render(); } }, t("sync_dismiss"))) : null)))
       : h("p", { class: "empty" }, t("sync_empty")));
 }

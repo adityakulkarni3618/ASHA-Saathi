@@ -54,6 +54,60 @@ def to_fhir_bundle(payload: dict) -> dict:
                 "valueQuantity": {"value": payload["hb"], "unit": "g/dL"},
             }
         })
+    if payload.get("temp_c") is not None:
+        entries.append({
+            "resource": {
+                "resourceType": "Observation",
+                "status": "final",
+                "code": {"coding": [{"system": "http://loinc.org", "code": "8310-5", "display": "Body temperature"}]},
+                "valueQuantity": {"value": payload["temp_c"], "unit": "Cel"},
+            }
+        })
+    if payload.get("pulse") is not None:
+        entries.append({
+            "resource": {
+                "resourceType": "Observation",
+                "status": "final",
+                "code": {"coding": [{"system": "http://loinc.org", "code": "8867-4", "display": "Heart rate"}]},
+                "valueQuantity": {"value": payload["pulse"], "unit": "/min"},
+            }
+        })
+    if payload.get("spo2") is not None:
+        entries.append({
+            "resource": {
+                "resourceType": "Observation",
+                "status": "final",
+                "code": {"coding": [{"system": "http://loinc.org", "code": "2708-6", "display": "Oxygen saturation"}]},
+                "valueQuantity": {"value": payload["spo2"], "unit": "%"},
+            }
+        })
+    if payload.get("urine_protein"):
+        entries.append({
+            "resource": {
+                "resourceType": "Observation",
+                "status": "final",
+                "code": {"coding": [{"system": "http://loinc.org", "code": "2888-6", "display": "Protein [Presence] in Urine"}]},
+                "valueString": str(payload["urine_protein"]),
+            }
+        })
+    if payload.get("baby_temp_c") is not None:
+        entries.append({
+            "resource": {
+                "resourceType": "Observation",
+                "status": "final",
+                "code": {"coding": [{"system": "http://loinc.org", "code": "8310-5", "display": "Newborn Body temperature"}]},
+                "valueQuantity": {"value": payload["baby_temp_c"], "unit": "Cel"},
+            }
+        })
+    if payload.get("baby_resp_rate") is not None:
+        entries.append({
+            "resource": {
+                "resourceType": "Observation",
+                "status": "final",
+                "code": {"coding": [{"system": "http://loinc.org", "code": "9279-1", "display": "Newborn Respiratory rate"}]},
+                "valueQuantity": {"value": payload["baby_resp_rate"], "unit": "/min"},
+            }
+        })
     return {"resourceType": "Bundle", "type": "collection", "entry": entries}
 
 

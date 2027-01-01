@@ -77,6 +77,9 @@ class Woman(Base):
     td_status: Mapped[str | None] = mapped_column(String(20), nullable=True)
     ifa_tablets: Mapped[int] = mapped_column(Integer, default=0)
     birth_doses: Mapped[list | None] = mapped_column(JSON, default=list)
+    family_phone_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
+    baby_weights: Mapped[list | None] = mapped_column(JSON, default=list)
+    immunisations: Mapped[list | None] = mapped_column(JSON, default=list)
     edd_date: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     missed_reason: Mapped[str | None] = mapped_column(String(30), nullable=True)
     missed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
@@ -112,6 +115,8 @@ class Visit(Base):
     baby_resp_rate: Mapped[int | None] = mapped_column(Integer, nullable=True)
     kmc_started: Mapped[bool] = mapped_column(Boolean, default=False)
     jaundice_seen: Mapped[bool] = mapped_column(Boolean, default=False)
+    baby_weight_kg: Mapped[float | None] = mapped_column(Float, nullable=True)
+    immunisations_given: Mapped[list | None] = mapped_column(JSON, default=list)
     attachment_b64: Mapped[str | None] = mapped_column(Text, nullable=True)
     symptoms: Mapped[list] = mapped_column(JSON, default=list)
     entered_via: Mapped[str] = mapped_column(String(10), default="app")  # app | voice | sms | ivr
@@ -159,6 +164,8 @@ class Referral(Base):
     transport_status: Mapped[str] = mapped_column(String(20), default="none")  # none | requested | assigned | en_route | arrived
     transport_updated_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     ambulance_ref: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    teleconsult_url: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    fru_token: Mapped[str | None] = mapped_column(String(48), nullable=True, index=True)
 
     visit: Mapped["Visit"] = relationship(back_populates="referral")
     woman: Mapped["Woman"] = relationship()

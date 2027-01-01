@@ -142,8 +142,15 @@ function readings(v) {
   if (v.pulse != null) rows.push(["Pulse", `${v.pulse} bpm`]);
   if (v.spo2 != null) rows.push(["SpO₂", `${v.spo2}%`]);
   if (v.urine_protein) rows.push(["Urine protein", v.urine_protein]);
-  if (v.visit_type === "pnc" && (v.baby_temp_c != null || v.baby_resp_rate != null || v.kmc_started || v.jaundice_seen)) {
-    const nb = [v.baby_temp_c != null ? `Temp ${v.baby_temp_c}°C` : null, v.baby_resp_rate != null ? `RR ${v.baby_resp_rate}/min` : null, v.kmc_started ? "KMC started" : null, v.jaundice_seen ? "Jaundice seen" : null].filter(Boolean);
+  if (v.visit_type === "pnc" && (v.baby_temp_c != null || v.baby_resp_rate != null || v.baby_weight_kg != null || v.kmc_started || v.jaundice_seen || v.immunisations_given?.length)) {
+    const nb = [
+      v.baby_weight_kg != null ? `${v.baby_weight_kg} kg` : null,
+      v.baby_temp_c != null ? `Temp ${v.baby_temp_c}°C` : null,
+      v.baby_resp_rate != null ? `RR ${v.baby_resp_rate}/min` : null,
+      v.kmc_started ? "KMC started" : null,
+      v.jaundice_seen ? "Jaundice seen" : null,
+      v.immunisations_given?.length ? `Imm: ${v.immunisations_given.join(", ").toUpperCase()}` : null,
+    ].filter(Boolean);
     rows.push(["Newborn check", nb.join(" · ")]);
   }
   if (prevParts.length) rows.push(["Preventive care", prevParts.join(" · ")]);
@@ -229,6 +236,25 @@ function caseDetail(c, refresh, customPresets = []) {
         }, TRANSPORT_LABELS[st]))));
   }
 
+  let teleBox = null;
+  if (c.status !== "rejected") {
+    teleBox = h("section", { class: "decision" },
+      h("h3", null, "Teleconsult & FRU Arrival Pass"),
+      h("div", { class: "row" },
+        c.teleconsult_url ? h("a", { class: "btn btn-secondary", href: c.teleconsult_url, target: "_blank", rel: "noopener noreferrer" }, "🎥 Join Teleconsult") : null,
+        h("button", { type: "button", class: "btn btn-quiet", onclick: async () => {
+          try {
+            await api(`/api/referrals/${c.id}/teleconsult`, { method: "POST", body: {} });
+            toast("Teleconsult room ready", "ok");
+            refresh();
+          } catch (e) { toast(e.message, "err"); }
+        } }, c.teleconsult_url ? "↻ New Video Link" : "🎥 Generate Teleconsult Link"),
+        c.fru_token ? h("button", { type: "button", class: "btn btn-quiet", onclick: async () => {
+          const url = `${location.origin}/#/fru-pass/${c.fru_token}`;
+          try { await navigator.clipboard?.writeText(url); toast("Scoped FRU Pass URL copied", "ok"); } catch { toast(url, "ok"); }
+        } }, "🔗 Copy FRU Arrival Pass") : null));
+  }
+
   return h("article", { class: "case" },
     h("header", { class: "case-head" },
       h("div", null, h("h2", null, c.woman.display_name),
@@ -260,6 +286,7 @@ function caseDetail(c, refresh, customPresets = []) {
           h("p", { class: "muted small" }, `${fmtDateTime(c.decided_at)}${c.external_ref ? " · ref " + c.external_ref : ""}`),
           c.status === "approved" ? h("button", { class: "btn btn-quiet no-print", onclick: () => window.print() }, "Print referral slip") : null),
     transportBox,
+    teleBox,
     outcomeBox);
 }
 
@@ -562,6 +589,7 @@ export async function stats(ctx) {
       h("div", { class: "row", style: "margin:0" },
         ctx ? h("button", { type: "button", class: "btn btn-quiet", onclick: (e) => withProgress(e.currentTarget, () => ctx.render()) }, "↻ Refresh") : null,
         h("button", { type: "button", class: "btn btn-secondary", onclick: () => downloadCsv("/api/admin/export/referrals.csv", "asha-saathi-referrals.csv") }, "Download Referrals CSV"),
+        h("button", { type: "button", class: "btn btn-secondary", onclick: () => downloadCsv("/api/admin/export/hmis.csv", "asha-saathi-hmis-monthly.csv") }, "HMIS Monthly CSV"),
         h("button", { type: "button", class: "btn btn-quiet", onclick: () => downloadCsv("/api/admin/export/weekly-summary.json", "asha-saathi-weekly-summary.json") }, "Weekly Summary JSON"))),
     h("div", { class: "stats" }, card("Women registered", s.women), card("Overdue revisits", s.overdue_revisits), card("Waiting for review", s.pending), card("Referral decisions", s.decided),
       card("Median minutes to decide", s.median_minutes_to_decision), card("SLA met (%)", s.sla_compliance_pct != null ? `${s.sla_compliance_pct}%` : "–"),
@@ -618,8 +646,8 @@ export async function adminView(ctx) {
   const uName = h("input", { class: "input", placeholder: "username (e.g. asha3)" });
   const uFull = h("input", { class: "input", placeholder: "Full name" });
   const uPass = h("input", { class: "input", type: "password", placeholder: "Password (8+ chars)" });
-  const uRole = h("select", { class: "input" }, ["asha", "officer", "admin"].map((r) => h("option", { value: r }, r)));
-  const uPhc = h("select", { class: "input" }, phcs.map((p) => h("option", { value: p.id }, p.name)));
+  const uRole = h("select", { class: "input" }, ["asha", "officer", "fru_staff", "admin"].map((r) => h("option", { value: r }, r)));
+  const uPhc = h("select", { class: "input" }, h("option", { value: "" }, "All PHCs (Admin / District FRU)"), phcs.map((p) => h("option", { value: p.id }, p.name)));
   const uPhone = h("input", { class: "input", placeholder: "Mobile (for SMS alerts)" });
   const uLang = h("select", { class: "input" }, [["mr", "Marathi"], ["hi", "Hindi"], ["en", "English"]].map(([k, l]) => h("option", { value: k }, l)));
   const uErr = h("p", { class: "error" });
@@ -653,7 +681,7 @@ export async function adminView(ctx) {
     );
   };
 
-  const invRole = h("select", { class: "input" }, [["asha", "asha"], ["officer", "officer"]].map(([k, l]) => h("option", { value: k }, l)));
+  const invRole = h("select", { class: "input" }, [["asha", "asha"], ["officer", "officer"], ["fru_staff", "fru_staff"]].map(([k, l]) => h("option", { value: k }, l)));
   const invPhc = h("select", { class: "input" }, phcs.map((p) => h("option", { value: p.id }, p.name)));
   const invDays = h("select", { class: "input" }, [[1, "1 day"], [7, "7 days"], [30, "30 days"]].map(([k, l]) => h("option", { value: k, selected: k === 7 }, l)));
   const invResult = h("div", { class: "hidden" });
@@ -680,7 +708,24 @@ export async function adminView(ctx) {
           renderProbeChips(rep);
           toast("Adapter readiness probe finished", "ok");
         } catch (err) { toast(err.message, "err"); }
-      }) }, "🔍 Run Live Adapter Probe")),
+      }) }, "🔍 Run Live Adapter Probe"),
+      h("button", { type: "button", class: "btn btn-quiet", onclick: (e) => withProgress(e.currentTarget, async () => {
+        try {
+          const dlt = await api("/api/admin/dlt-check");
+          const dlg = h("dialog", { class: "dialog" },
+            h("h2", null, "DLT SMS Template Validator"),
+            h("p", { class: "small muted" }, `Provider: ${dlt.sms_provider} · Sender: ${dlt.msg91_sender_id || "n/a"} · MSG91 Template ID: ${dlt.msg91_template_configured ? "set" : "not set"}`),
+            h("table", { class: "table" },
+              h("thead", null, h("tr", null, ["Key", "Lang", "Chars", "Encoding", "Segments", "Valid"].map((x) => h("th", null, x)))),
+              h("tbody", null, dlt.templates.map((tRow) => h("tr", null,
+                h("td", { class: "mono small" }, tRow.key), h("td", null, tRow.lang), h("td", null, tRow.chars),
+                h("td", null, tRow.encoding), h("td", null, tRow.segments), h("td", { class: tRow.ok ? "ok" : "error" }, tRow.ok ? "OK" : "Too long"))))),
+            h("button", { type: "button", class: "btn btn-primary", style: "margin-top:.75rem", onclick: () => dlg.close() }, "Close"));
+          dlg.addEventListener("close", () => dlg.remove());
+          document.body.append(dlg);
+          dlg.showModal();
+        } catch (err) { toast(err.message, "err"); }
+      }) }, "📋 DLT SMS Check")),
     probeBox,
     h("h2", null, "Users (ASHAs, Officers, Admins)"),
     h("div", { class: "card", style: "flex-direction:column;align-items:stretch" },
@@ -691,7 +736,7 @@ export async function adminView(ctx) {
         try {
           await api("/api/admin/users", { method: "POST", body: {
             username: uName.value, full_name: uFull.value, password: uPass.value, role: uRole.value,
-            phc_id: uRole.value === "admin" ? null : Number(uPhc.value), phone: uPhone.value || null, language: uLang.value,
+            phc_id: uRole.value === "admin" ? null : (uPhc.value ? Number(uPhc.value) : (uRole.value === "fru_staff" ? null : phcs[0]?.id ?? null)), phone: uPhone.value || null, language: uLang.value,
           } });
           toast("User created", "ok"); ctx.render();
         } catch (e) { uErr.textContent = e.message; }

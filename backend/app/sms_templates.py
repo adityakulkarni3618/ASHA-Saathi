@@ -40,6 +40,16 @@ T = {
         "hi": "तत्काल! कोड {code}: ख़तरे के संकेत। तुरंत 108 पर कॉल करें और नज़दीकी अस्पताल ले जाएँ।",
         "en": "URGENT! Code {code}: danger signs. Call 108 now and go to the nearest hospital.",
     },
+    "family_referred": {
+        "mr": "आशा साथी सूचना (कोड {code}): डॉक्टरांनी {facility} येथे पाठवले आहे. कृपया आजच सोबत न्या.",
+        "hi": "आशा साथी सूचना (कोड {code}): डॉक्टर ने {facility} भेजा है। कृपया आज ही साथ ले जाएँ।",
+        "en": "ASHA Saathi family alert (Code {code}): doctor advised urgent visit to {facility} today.",
+    },
+    "family_108": {
+        "mr": "तातडीची सूचना (कोड {code}): कृपया लगेच 108 ला कॉल करा आणि रुग्णालयात न्या.",
+        "hi": "आपात सूचना (कोड {code}): कृपया तुरंत 108 पर कॉल करें और अस्पताल ले जाएँ।",
+        "en": "URGENT family alert (Code {code}): call 108 now and reach the nearest hospital.",
+    },
 }
 
 

@@ -5,8 +5,9 @@ from sqlalchemy.orm import Session
 from .. import ratelimit, services
 from ..db import get_db, iso
 from ..models import Woman
-from ..schemas import PublicWithdrawIn
+from ..schemas import FruCheckinIn, PublicWithdrawIn
 from ..security import normalize_code, normalize_phone, subject_hash, valid_code
+from ..services import OpError
 
 router = APIRouter(prefix="/api/public", tags=["public"])
 
@@ -43,3 +44,26 @@ def public_withdraw(body: PublicWithdrawIn, request: Request, db: Session = Depe
     res = services.withdraw_consent(db, None, w, "public_web")
     db.commit()
     return res
+
+
+@router.get("/fru-pass/{fru_token}")
+def get_fru_pass(fru_token: str, request: Request, db: Session = Depends(get_db)):
+    """Scoped arrival pass view for receiving CHC/FRU hospital desk (accesses single approved referral only)."""
+    ratelimit.check(f"fru_pass:{request.client.host if request.client else 'x'}", 30, 60)
+    try:
+        return services.fru_pass_view(db, fru_token)
+    except OpError as e:
+        raise HTTPException(e.status, e.message)
+
+
+@router.post("/fru-pass/{fru_token}/checkin")
+def checkin_fru_pass(fru_token: str, body: FruCheckinIn, request: Request, db: Session = Depends(get_db)):
+    """Mark arrival / admission / delivery from the scoped CHC/FRU arrival pass."""
+    ratelimit.check(f"fru_pass_post:{request.client.host if request.client else 'x'}", 20, 60)
+    try:
+        res = services.fru_pass_checkin(db, fru_token, body.outcome, body.note)
+        db.commit()
+        return res
+    except OpError as e:
+        db.rollback()
+        raise HTTPException(e.status, e.message)

@@ -50,11 +50,11 @@ async function enqueue(op, local = null) {
 }
 
 // ---- local mutations ---------------------------------------------------------------------------
-export async function registerWoman({ display_name, age, village_id, villageName, phone, abha_ref, gravida, high_risk_history, consent }) {
-  const op = { op: "create_woman", client_uuid: uuid(), code: newCode(), display_name, age, village_id: village_id || null, phone: phone || null, abha_ref: abha_ref || null,
+export async function registerWoman({ display_name, age, village_id, villageName, phone, family_phone, abha_ref, gravida, high_risk_history, consent }) {
+  const op = { op: "create_woman", client_uuid: uuid(), code: newCode(), display_name, age, village_id: village_id || null, phone: phone || null, family_phone: family_phone || null, abha_ref: abha_ref || null,
     gravida: gravida || null, high_risk_history: !!high_risk_history, consent };
-  await womanPut({ code: op.code, client_uuid: op.client_uuid, display_name, age, village: villageName || null, village_id: op.village_id, has_phone: !!phone,
-    gravida: op.gravida, high_risk_history: op.high_risk_history,
+  await womanPut({ code: op.code, client_uuid: op.client_uuid, display_name, age, village: villageName || null, village_id: op.village_id, has_phone: !!phone, has_family_phone: !!family_phone,
+    gravida: op.gravida, high_risk_history: op.high_risk_history, baby_weights: [], immunisations: [],
     consent_language: consent.language, last_level: null, last_uncertain: false, last_visit_at: null, next_visit_due: null, overdue_days: null, status: "Registered", visits: [], local: true });
   await enqueue(op);
   return op;
@@ -77,6 +77,8 @@ export async function recordVisit(code, v) {
   const baby_resp_rate = visit_type === "pnc" ? (v.baby_resp_rate ?? null) : null;
   const kmc_started = visit_type === "pnc" && !!v.kmc_started;
   const jaundice_seen = visit_type === "pnc" && !!v.jaundice_seen;
+  const baby_weight_kg = visit_type === "pnc" && v.baby_weight_kg != null ? v.baby_weight_kg : null;
+  const immunisations_given = visit_type === "pnc" ? (v.immunisations_given || []) : [];
   const attachment_b64 = v.attachment_b64 || null;
   const notes = String(v.notes || "").trim().slice(0, 500);
   const risk = assess({
@@ -87,19 +89,25 @@ export async function recordVisit(code, v) {
   const op = {
     op: "create_visit", client_uuid: uuid(), woman_code: code, visit_date: now, captured_at: now, visit_type, postpartum_days,
     weeks: v.weeks ?? null, bp_sys: v.bp_sys ?? null, bp_dia: v.bp_dia ?? null, hb: v.hb ?? null,
-    temp_c, pulse, spo2, urine_protein, baby_temp_c, baby_resp_rate, kmc_started, jaundice_seen, attachment_b64,
+    temp_c, pulse, spo2, urine_protein, baby_temp_c, baby_resp_rate, kmc_started, jaundice_seen,
+    baby_weight_kg, immunisations_given, attachment_b64,
     symptoms: v.symptoms || [], ifa_given, td_dose, calcium_given, birth_doses_given, notes,
     entered_via: v.entered_via || "app", readback_confirmed: v.readback_confirmed ?? true, assisted: !!v.assisted,
   };
   const local = {
     client_uuid: op.client_uuid, visit_date: now, visit_type, postpartum_days, weeks: op.weeks, bp_sys: op.bp_sys, bp_dia: op.bp_dia, hb: op.hb,
-    temp_c, pulse, spo2, urine_protein, baby_temp_c, baby_resp_rate, kmc_started, jaundice_seen, attachment_b64,
+    temp_c, pulse, spo2, urine_protein, baby_temp_c, baby_resp_rate, kmc_started, jaundice_seen,
+    baby_weight_kg, immunisations_given, attachment_b64,
     symptoms: op.symptoms, ifa_given, td_dose, calcium_given, birth_doses_given, notes, risk, referral: null, state: "queued",
   };
   woman.visits = [local, ...woman.visits];
   if (ifa_given) woman.ifa_tablets = (woman.ifa_tablets || 0) + ifa_given;
   if (td_dose) woman.td_status = td_dose;
   if (birth_doses_given.length) woman.birth_doses = [...new Set([...(woman.birth_doses || []), ...birth_doses_given])].sort();
+  if (baby_weight_kg != null) {
+    woman.baby_weights = [...(woman.baby_weights || []), { date: now, day: postpartum_days, kg: baby_weight_kg }].slice(-20);
+  }
+  if (immunisations_given.length) woman.immunisations = [...new Set([...(woman.immunisations || []), ...immunisations_given])].sort();
   if (visit_type === "anc" && op.weeks && !woman.edd_date) {
     woman.edd_date = new Date(Date.now() + Math.max(0, 40 - op.weeks) * 7 * 86400000).toISOString();
   }

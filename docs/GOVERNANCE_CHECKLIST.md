@@ -2,8 +2,8 @@
 
 This checklist tracks the non-code sign-offs required before deploying ASHA Saathi for real patients.
 
-## 1. Clinical Safety Sign-Off (`backend/app/risk.py`, `frontend/js/risk.js`, `rules-1.2`)
-- [ ] **Medical Officer / OB-GYN validation** of antenatal (ANC) and postnatal (PNC 0–42d) thresholds in [CLINICAL_SAFETY.md](CLINICAL_SAFETY.md).
+## 1. Clinical Safety Sign-Off (`backend/app/risk.py`, `frontend/js/risk.js`, `rules-1.3`)
+- [ ] **Medical Officer / OB-GYN validation** of antenatal (ANC) and postnatal (PNC 0–42d) thresholds in [CLINICAL_SAFETY.md](CLINICAL_SAFETY.md) (including Temp, Pulse, SpO₂, urine protein dipstick, and newborn temp/respiration).
 - [ ] **Pre-eclampsia & 108 triggers:** Confirm `BP >= 160/110`, `BP < 80`, `Hb < 7.0`, convulsions, bleeding, unconscious, heavy postpartum bleeding, and newborn danger sign escalation rules align with state NHM guidelines.
 - [ ] **SLA escalation window (`SLA_MINUTES=30`):** Confirm block coordinator escalation recipients and fallback SOP when PHC Medical Officers are unreachable.
 - [ ] **Optional ML Second-Opinion (`ml/model.joblib`):** Validate on consented retrospective records (must never downgrade a deterministic rule).
