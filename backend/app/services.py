@@ -136,6 +136,7 @@ def woman_view(w: Woman, with_visits: bool = False) -> dict:
         "td_status": w.td_status, "ifa_tablets": w.ifa_tablets or 0,
         "birth_doses": w.birth_doses or [],
         "baby_weights": w.baby_weights or [], "immunisations": w.immunisations or [],
+        "blood_group": w.blood_group, "rh_negative": bool(w.blood_group and w.blood_group.endswith("-")),
         "edd_date": iso(w.edd_date), "missed_reason": w.missed_reason, "missed_at": iso(w.missed_at),
         "birth_plan": w.birth_plan or {},
         "last_visit_at": iso(w.last_visit_at), "last_level": w.last_level, "last_uncertain": w.last_uncertain,
@@ -187,6 +188,7 @@ def case_view(ref: Referral) -> dict:
         "fru_token": ref.fru_token,
         "woman": {"code": w.code, "display_name": w.display_name, "age": w.age, "village": w.village.name if w.village else None,
                   "asha": w.asha.full_name, "assisted": w.assisted, "gravida": w.gravida, "high_risk_history": w.high_risk_history,
+                  "blood_group": w.blood_group, "rh_negative": bool(w.blood_group and w.blood_group.endswith("-")),
                   "edd_date": iso(w.edd_date), "birth_plan": w.birth_plan or {},
                   "delivery_date": iso(w.delivery_date), "delivery_outcome": w.delivery_outcome, "birth_weight_kg": w.birth_weight_kg},
         "visit": visit_view(v), "trend": _compute_trend(v, prior), "history": history,
@@ -253,6 +255,7 @@ def create_woman(db: Session, actor: User, op: dict) -> tuple[Woman, bool]:
         "blood_donor": bool(bp_raw.get("blood_donor", False)),
         "mcp_card_ready": bool(bp_raw.get("mcp_card_ready", False)),
     } if isinstance(bp_raw, dict) else {}
+    bg = op.get("blood_group") if op.get("blood_group") in ("A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-") else None
     w = Woman(
         client_uuid=op["client_uuid"], code=code, asha_id=actor.id, phc_id=actor.phc_id, village_id=village_id,
         display_name=name, age=age, phone_enc=encrypt(phone), phone_hash=subject_hash(phone) if phone else None,
@@ -260,7 +263,7 @@ def create_woman(db: Session, actor: User, op: dict) -> tuple[Woman, bool]:
         abha_ref=(op.get("abha_ref") or None), consent_at=_parse_dt(consent.get("given_at"), utcnow()),
         consent_method=method, consent_language=lang, assisted=method == "assisted",
         gravida=gravida, high_risk_history=bool(op.get("high_risk_history", False)),
-        td_status=td_status, ifa_tablets=ifa_tabs, birth_doses=[], baby_weights=[], immunisations=[],
+        blood_group=bg, td_status=td_status, ifa_tablets=ifa_tabs, birth_doses=[], baby_weights=[], immunisations=[],
         edd_date=edd_dt, birth_plan=birth_plan,
     )
     db.add(w)
@@ -461,6 +464,8 @@ def record_visit(db: Session, actor: User, op: dict) -> tuple[Visit, bool]:
                               "params": {"prev_hb": prev.hb, "hb": hb}})
     if woman.high_risk_history:
         a.reasons.append({"code": "high_risk_history", "points": 0, "severity": "info", "params": {}})
+    if woman.blood_group and woman.blood_group.endswith("-"):
+        a.reasons.append({"code": "rh_negative_antid", "points": 0, "severity": "info", "params": {"bg": woman.blood_group}})
 
     ifa_given = _int(op.get("ifa_given"))
     if ifa_given is not None:
@@ -814,6 +819,8 @@ def fru_pass_view(db: Session, fru_token: str) -> dict:
         "external_ref": ref.external_ref,
         "woman_code": w.code,
         "age": w.age,
+        "blood_group": w.blood_group,
+        "rh_negative": bool(w.blood_group and w.blood_group.endswith("-")),
         "village": w.village.name if w.village else None,
         "phc_name": phc_row.name if phc_row else "PHC",
         "fru_name": phc_row.fru_name if phc_row else "",

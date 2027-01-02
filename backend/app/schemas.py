@@ -40,6 +40,7 @@ class WomanOp(BaseModel):
     abha_ref: str | None = Field(default=None, max_length=40)
     gravida: int | None = Field(default=None, ge=1, le=20)
     high_risk_history: bool = False
+    blood_group: Literal["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"] | None = None
     td_status: Literal["none", "td1", "td2", "booster"] | None = None
     ifa_tablets: int | None = Field(default=None, ge=0, le=500)
     edd_date: str | None = None
