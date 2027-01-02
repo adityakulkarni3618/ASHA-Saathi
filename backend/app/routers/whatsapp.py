@@ -14,7 +14,7 @@ router = APIRouter(prefix="/api/whatsapp", tags=["whatsapp"])
 
 WA_HELP = (
     "ASHA Saathi WhatsApp:\n"
-    "• VISIT <CODE> BP 150/100 HB 8.5 WK 34 SYM headache\n"
+    "• VISIT <CODE> BP 150/100 HB 8.5 WK 34 [TEMP 38.6] [SPO2 92] [PROT +2] SYM headache\n"
     "• STATUS <CODE>\n"
     "• WITHDRAW <CODE>"
 )
