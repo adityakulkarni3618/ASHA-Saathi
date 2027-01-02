@@ -24,7 +24,7 @@ from ..services import OpError
 
 router = APIRouter(prefix="/api/sms", tags=["sms"])
 
-HELP = "ASHA Saathi: VISIT <CODE> [PNC <DAY>] BP 150/100 HB 8.5 WK 34 SYM headache | STATUS <CODE> | WITHDRAW <CODE>"
+HELP = "ASHA Saathi: VISIT <CODE> [PNC <DAY>] BP 150/100 HB 8.5 WK 34 [TEMP 38.6] [PULSE 118] [SPO2 92] [PROT +2] SYM headache | STATUS <CODE> | WITHDRAW <CODE>"
 LEVEL_TXT = {
     "mr": {"low": "कमी धोका", "watch": "लक्ष ठेवा", "high": "जास्त धोका"},
     "hi": {"low": "कम जोखिम", "watch": "निगरानी", "high": "उच्च जोखिम"},
@@ -68,6 +68,27 @@ def _parse_visit(rest: str) -> dict:
     m = re.search(r"(?:WK|WKS|WEEKS?)\s*(\d{1,2})", t)
     if m:
         op["weeks"] = int(m.group(1))
+    m = re.search(r"TEMP\s*(\d{2,3}(?:\.\d)?)", t)
+    if m:
+        tv = float(m.group(1))
+        if 85 <= tv <= 110:
+            op["temp_c"] = round((tv - 32.0) * 5.0 / 9.0, 1)
+        elif 34 <= tv <= 43:
+            op["temp_c"] = round(tv, 1)
+    m = re.search(r"(?:PULSE|HR)\s*(\d{2,3})", t)
+    if m:
+        pv = int(m.group(1))
+        if 35 <= pv <= 220:
+            op["pulse"] = pv
+    m = re.search(r"(?:SPO2|O2)\s*(\d{2,3})", t)
+    if m:
+        sv = int(m.group(1))
+        if 50 <= sv <= 100:
+            op["spo2"] = sv
+    m = re.search(r"PROT(?:EIN)?\s*(NIL|TRACE|\+1|\+2|P1|P2)", t)
+    if m:
+        pmap = {"NIL": "nil", "TRACE": "trace", "+1": "+1", "P1": "+1", "+2": "+2", "P2": "+2"}
+        op["urine_protein"] = pmap.get(m.group(1))
     m = re.search(r"SYM\w*\s*(.*)$", rest, flags=re.I)
     op["symptoms"] = nlu.extract_symptoms(m.group(1)) if m else []
     return op

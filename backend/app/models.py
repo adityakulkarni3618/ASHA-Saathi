@@ -80,6 +80,7 @@ class Woman(Base):
     family_phone_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
     baby_weights: Mapped[list | None] = mapped_column(JSON, default=list)
     immunisations: Mapped[list | None] = mapped_column(JSON, default=list)
+    blood_group: Mapped[str | None] = mapped_column(String(8), nullable=True)
     edd_date: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     missed_reason: Mapped[str | None] = mapped_column(String(30), nullable=True)
     missed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

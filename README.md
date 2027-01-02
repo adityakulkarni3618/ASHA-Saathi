@@ -19,8 +19,8 @@ phone-call chain, and the doctor sees nothing in advance.
 | Who | What happens |
 |---|---|
 | **ASHA** (phone, offline-capable PWA) | Reads (or plays aloud) a consent script, registers the woman, records a visit by form, LMP auto-calculator, offline dictation, or voice with read-back, gets an instant Low / Watch / High / *Not sure* result (with audio read-aloud) and a one-tap **108** button for critical signs. Everything works with no network and syncs later without losing or duplicating a visit. |
-| **Basic phone** | `VISIT <CODE> BP 150/100 HB 8.5 WK 34 SYM headache` by SMS; `STATUS <CODE>`; `WITHDRAW <CODE>`; plus DTMF **IVR** webhook (`/api/ivr/inbound`, JSON or TwiML) with read-back confirmation. |
-| **PHC officer** (web dashboard) | Review queue sorted by danger, with reasons, readings, history and a countdown. **Approve** or **do not refer** (with a reason). Nothing is sent to the facility until a human approves. |
+| **Basic phone** | `VISIT <CODE> [PNC <DAY>] BP 150/100 HB 8.5 WK 34 [TEMP 38.6] [SPO2 92] [PROT +2] SYM headache` by SMS / WhatsApp; `STATUS <CODE>`; `WITHDRAW <CODE>`; plus DTMF **IVR** webhook (`/api/ivr/inbound`, JSON or TwiML) with read-back confirmation. |
+| **PHC / FRU staff** (web dashboard) | Review queue sorted by danger with vitals sparklines, reasons, teleconsult links, ambulance stage tracker, CHC/FRU Receiving Desk (`#/fru`, `fru_staff` or scoped QR pass), and live countdown. **Approve** or **do not refer** (with a reason). |
 | **The woman** | SMS status: *Under review → Referred / Reviewed*. Can check by code, and can withdraw consent at any time: her data is then erased. |
 | **Admin / auditor** | Hash-chained audit trail with tamper check, SMS outbox, programme stats. |
 
@@ -39,7 +39,7 @@ uvicorn app.main:app --reload           # http://localhost:8000   (API docs: /do
 ```
 Open `http://localhost:8000` on a phone on the same Wi-Fi to try it as an installable app.
 
-Demo logins (password `demo1234`): `asha1`, `asha2` (Marathi/Hindi), `officer1`, `admin`.
+Demo logins (password `demo1234`): `asha1`, `asha2` (Marathi/Hindi), `officer1`, `fru1` (CHC/FRU desk), `admin`.
 
 **Docker (app + PostgreSQL):** `docker compose up --build` → http://localhost:8000
 

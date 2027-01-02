@@ -58,11 +58,12 @@ def check_preflight() -> dict:
         strong_hook = s.sms_webhook_secret not in (DEFAULT_SMS_SECRET, "change-me", "")
         checks["production_secret_key_ok"] = strong_key
         checks["production_webhook_secret_ok"] = strong_hook
+        checks["teleconsult_https_ok"] = s.teleconsult_base_url.lower().startswith("https://")
         checks["ephemeral_sqlite_warning"] = checks.get("db_dialect") == "sqlite"
         if not (strong_key and strong_hook):
             ok = False
 
-    checks["adapters"] = {"sms": s.sms_provider, "phc": s.phc_provider, "abdm": s.abdm_provider}
+    checks["adapters"] = {"sms": s.sms_provider, "phc": s.phc_provider, "abdm": s.abdm_provider, "whatsapp": s.whatsapp_provider}
     checks["risk_model_present"] = os.path.exists(s.risk_model_path)
     checks["ok"] = ok
     return checks

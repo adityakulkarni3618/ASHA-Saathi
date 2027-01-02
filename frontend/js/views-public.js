@@ -64,7 +64,7 @@ export async function fruPassPage(ctx, token) {
     root.append(
       h("button", { type: "button", class: "btn btn-quiet", onclick: () => ctx.go("/") }, "‹ " + t("back")),
       h("h1", null, "🏥 Scoped FRU Arrival Pass"),
-      h("p", { class: "muted small" }, [p.external_ref || p.woman_code, `${p.age} yrs`, p.village || "n/a", p.phc_name, p.fru_name].filter(Boolean).join(" · ")),
+      h("p", { class: "muted small" }, [p.external_ref || p.woman_code, `${p.age} yrs`, p.blood_group ? (p.rh_negative ? `${p.blood_group} Rh−` : p.blood_group) : null, p.village || "n/a", p.phc_name, p.fru_name].filter(Boolean).join(" · ")),
       h("div", { class: "card", style: "flex-direction:column;align-items:stretch;gap:.4rem" },
         h("div", { class: "facility-head" },
           h("strong", null, `Risk: ${String(p.risk_level || "").toUpperCase()}${p.critical ? " (CRITICAL)" : ""}`),

@@ -51,6 +51,7 @@ def seed(db) -> dict:
     ashas = [_user(db, "asha1", "Demo ASHA One", "asha", phc.id, "9000000001", "mr"),
              _user(db, "asha2", "Demo ASHA Two", "asha", phc.id, "9000000002", "hi")]
     officer = _user(db, "officer1", "Dr. Demo Officer", "officer", phc.id, "9000000010", "en")
+    _user(db, "fru1", "Demo FRU Nurse", "fru_staff", phc.id, "9000000015", "en")
     _user(db, "admin", "Demo Admin", "admin", None, None, "en")
 
     now = utcnow()
@@ -71,6 +72,8 @@ def seed(db) -> dict:
         woman_op = {
             "client_uuid": str(uuid.uuid4()), "code": new_code(), "display_name": names[i], "age": rng.choice([17, 19, 22, 24, 26, 28, 31, 36]),
             "village_id": villages[i % 3].id, "phone": f"90000{10000 + i}" if i % 3 else None,
+            "blood_group": "O-" if i == 5 else ("A+", "B+", "O+", "AB+")[i % 4],
+            "birth_plan": {"facility": "Demo PHC" if i % 2 == 0 else "District FRU", "transport_ready": i % 2 == 0, "blood_donor": i % 3 == 0, "mcp_card_ready": True} if weeks >= 28 else None,
             "consent": {"given": True, "method": "assisted" if i % 7 == 0 else "spoken", "language": asha.language if asha.language in ("mr", "hi") else "mr",
                         "read_back_confirmed": True, "given_at": (now - timedelta(days=40)).isoformat()},
         }
@@ -82,9 +85,20 @@ def seed(db) -> dict:
                 "captured_at": (now - timedelta(days=days_ago, hours=k)).isoformat(), "weeks": max(8, weeks - days_ago // 7),
                 "bp_sys": sys_ if last else rng.randint(106, 124), "bp_dia": dia if last else rng.randint(68, 80),
                 "hb": hb if last else round(rng.uniform(10.5, 12.0), 1), "symptoms": syms if last else [],
+                "temp_c": 38.6 if (last and i == 9) else None,
+                "spo2": 93 if (last and i == 6) else None,
+                "urine_protein": "+1" if (last and i == 5) else None,
                 "entered_via": "app", "readback_confirmed": True,
             }
             services.record_visit(db, asha, op)
+            summary["visits"] += 1
+        if i == 0:  # Demo HBNC LBW newborn progression
+            services.record_delivery(db, asha, {"woman_code": w.code, "delivery_date": (now - timedelta(days=3)).isoformat(), "delivery_outcome": "live_birth", "birth_weight_kg": 2.1})
+            services.record_visit(db, asha, {
+                "client_uuid": str(uuid.uuid4()), "woman_code": w.code, "visit_type": "pnc", "postpartum_days": 3,
+                "bp_sys": 114, "bp_dia": 74, "hb": 11.1, "baby_weight_kg": 2.15, "baby_temp_c": 36.8, "baby_resp_rate": 42,
+                "kmc_started": True, "birth_doses_given": ["bcg", "opv0"], "entered_via": "app", "readback_confirmed": True,
+            })
             summary["visits"] += 1
         summary["women"] += 1
     db.flush()
@@ -102,4 +116,4 @@ if __name__ == "__main__":
     Base.metadata.create_all(engine)
     with SessionLocal() as s:
         print(seed(s))
-        print("Logins (password %s): asha1, asha2, officer1, admin" % PASSWORD)
+        print("Logins (password %s): asha1, asha2, officer1, fru1, admin" % PASSWORD)

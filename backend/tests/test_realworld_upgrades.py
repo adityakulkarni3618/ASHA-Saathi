@@ -566,7 +566,7 @@ def test_visit_notes_privacy_and_preflight_sqlite_warning(client, asha, officer,
     monkeypatch.setattr(preflight, "get_settings", lambda: s)
     pf = preflight.check_preflight()
     assert pf["ephemeral_sqlite_warning"] is True
-    assert set(pf["adapters"]) == {"sms", "phc", "abdm"}
+    assert set(pf["adapters"]) == {"sms", "phc", "abdm", "whatsapp"}
 
 
 def test_session_revocation_backoff_delta_sync_and_cron(client, asha, officer, admin, db, monkeypatch):

@@ -50,11 +50,11 @@ async function enqueue(op, local = null) {
 }
 
 // ---- local mutations ---------------------------------------------------------------------------
-export async function registerWoman({ display_name, age, village_id, villageName, phone, family_phone, abha_ref, gravida, high_risk_history, consent }) {
+export async function registerWoman({ display_name, age, village_id, villageName, phone, family_phone, abha_ref, gravida, high_risk_history, blood_group, consent }) {
   const op = { op: "create_woman", client_uuid: uuid(), code: newCode(), display_name, age, village_id: village_id || null, phone: phone || null, family_phone: family_phone || null, abha_ref: abha_ref || null,
-    gravida: gravida || null, high_risk_history: !!high_risk_history, consent };
+    gravida: gravida || null, high_risk_history: !!high_risk_history, blood_group: blood_group || null, consent };
   await womanPut({ code: op.code, client_uuid: op.client_uuid, display_name, age, village: villageName || null, village_id: op.village_id, has_phone: !!phone, has_family_phone: !!family_phone,
-    gravida: op.gravida, high_risk_history: op.high_risk_history, baby_weights: [], immunisations: [],
+    gravida: op.gravida, high_risk_history: op.high_risk_history, blood_group: op.blood_group, rh_negative: Boolean(op.blood_group && op.blood_group.endsWith("-")), baby_weights: [], immunisations: [],
     consent_language: consent.language, last_level: null, last_uncertain: false, last_visit_at: null, next_visit_due: null, overdue_days: null, status: "Registered", visits: [], local: true });
   await enqueue(op);
   return op;
@@ -233,6 +233,31 @@ export async function retryFailed() {
   for (const i of await queueAll()) if (i.status === "failed") { i.status = "pending"; i.error = null; await queuePut(i); }
   await refreshCounts();
   syncSoon(0);
+}
+
+export async function importQueueBackup(items) {
+  if (!Array.isArray(items)) throw new Error("bad_backup");
+  const existing = new Set((await queueAll()).map((x) => x.id));
+  let restored = 0;
+  for (const row of items) {
+    if (!row || typeof row.id !== "string" || !row.op || typeof row.op.op !== "string" || !row.op.client_uuid) continue;
+    if (existing.has(row.id)) continue;
+    await queuePut({
+      id: row.id,
+      seq: ++seq,
+      op: row.op,
+      local: row.local || null,
+      status: "pending",
+      error: null,
+      tries: 0,
+      created: row.created || Date.now(),
+    });
+    existing.add(row.id);
+    restored++;
+  }
+  await refreshCounts();
+  if (restored > 0) syncSoon();
+  return restored;
 }
 export async function dismissItem(id) {
   const items = await queueAll();
