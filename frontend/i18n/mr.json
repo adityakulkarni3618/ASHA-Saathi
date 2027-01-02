@@ -408,5 +408,14 @@
   "sync_diff_title": "सिंक तफावत तपासणी",
   "sync_diff_local": "या फोनवर अडकलेली नोंद",
   "sync_diff_server": "सध्याची जतन नोंद",
-  "role_fru_staff": "CHC / FRU स्वागत कक्ष"
+  "role_fru_staff": "CHC / FRU स्वागत कक्ष",
+  "blood_group": "रक्तगट (ऐच्छिक)",
+  "bg_unknown": "माहीत नाही / तपासले नाही",
+  "rh_alert_chip": "Rh− ({bg}) Anti-D तपासणी",
+  "restore_queue": "बॅकअप JSON पुन्हा लोड करा",
+  "restore_ok": "{n} नोंदी रांगेत परत जोडल्या",
+  "restore_bad": "बॅकअप फाइल अवैध आहे",
+  "slip_fru_pass": "FRU पास लिंक कॉपी करा",
+  "slip_fru_copied": "FRU आगमन पास लिंक कॉपी झाली",
+  "all_villages": "सर्व गावे"
 }

@@ -261,6 +261,7 @@ function caseDetail(c, refresh, customPresets = []) {
         h("p", { class: "muted" }, [
           `${c.woman.age} yrs`, c.woman.village || "village n/a", `ASHA ${c.woman.asha}`,
           c.woman.gravida ? `G${c.woman.gravida}` : null, c.woman.high_risk_history ? "HRP history" : null,
+          c.woman.blood_group ? (c.woman.rh_negative ? `${c.woman.blood_group} (Rh− Anti-D)` : c.woman.blood_group) : null,
           c.woman.delivery_date ? `Delivered${c.woman.birth_weight_kg ? ` (${c.woman.birth_weight_kg} kg)` : ""}` : null,
           `code ${c.woman.code}`,
         ].filter(Boolean).join(" · "))),
@@ -338,11 +339,12 @@ export async function fruDesk(ctx) {
 export async function queue(ctx, status = "pending") {
   const root = h("section", { class: "page wide" });
   const list = h("div", { class: "stack" }), detail = h("div", { class: "detail" });
-  let cases = [], sel = null, filter = "all", query = "", dutyInfo = null;
+  let cases = [], sel = null, filter = "all", query = "", vilFilter = "", dutyInfo = null;
 
   const filtered = () => cases.filter((c) => {
     if (filter === "critical" && !c.visit.risk.critical) return false;
     if (filter === "escalated" && !c.escalated) return false;
+    if (vilFilter && (c.woman.village || "") !== vilFilter) return false;
     if (query) {
       const hay = `${c.woman.display_name} ${c.woman.code} ${c.woman.village || ""} ${c.woman.asha || ""}`.toLowerCase();
       if (!hay.includes(query.toLowerCase().trim())) return false;
@@ -371,10 +373,15 @@ export async function queue(ctx, status = "pending") {
       if (duty) { dutyInfo = duty; syncDutyBtn(); }
     } catch (e) { toast(e.message, "err"); return; }
     const vis = filtered();
+    const curVil = vilSel.value;
+    const uniqVils = [...new Set(cases.map((c) => c.woman.village).filter(Boolean))].sort();
+    clear(vilSel).append(h("option", { value: "" }, "All villages"), uniqVils.map((v) => h("option", { value: v, selected: v === curVil }, v)));
     if (!vis.some((c) => c.id === sel)) sel = vis[0]?.id ?? null;
     draw(); show();
   }
 
+  const vilSel = h("select", { class: "input", style: "max-width:170px", "aria-label": "Filter by village", onchange: (e) => { vilFilter = e.target.value; draw(); } },
+    h("option", { value: "" }, "All villages"));
   const searchIn = h("input", { type: "search", class: "input search-expand officer-search", placeholder: "Filter by name, code, village, or ASHA", oninput: (e) => { query = e.target.value; draw(); } });
   const filterRow = status === "pending" ? initTabGlide(h("div", { class: "seg" }, [["all", "All"], ["critical", "Critical"], ["escalated", "Escalated"]].map(([k, lbl]) => {
     const b = h("button", { class: "seg-btn" + (filter === k ? " on" : ""), onclick: () => {
@@ -449,7 +456,7 @@ export async function queue(ctx, status = "pending") {
         notifyBtn,
         handoverBtn,
         status !== "pending" ? h("button", { class: "btn btn-secondary", onclick: () => downloadCsv("/api/admin/export/referrals.csv", "asha-saathi-referrals.csv") }, "Export CSV") : null)),
-    h("div", { class: "row" }, searchIn, filterRow),
+    h("div", { class: "row" }, searchIn, vilSel, filterRow),
     h("div", { class: "split" }, list, detail),
   );
   await load();

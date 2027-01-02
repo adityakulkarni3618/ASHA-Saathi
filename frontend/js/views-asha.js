@@ -1,7 +1,7 @@
 import { api, getSession } from "./api.js";
 import { LANGS, getLang, t, tIn, symptomName, SPEECH_LANG } from "./i18n.js";
 import { womenAll, womanGet, queueAll, kvGet } from "./db.js";
-import { state, registerWoman, recordVisit, recordDelivery, updateBirthPlan, logMissedVisit, withdrawWoman, syncNow, retryFailed, dismissItem, prettyCode, refreshFromServer } from "./sync.js";
+import { state, registerWoman, recordVisit, recordDelivery, updateBirthPlan, logMissedVisit, withdrawWoman, syncNow, retryFailed, dismissItem, importQueueBackup, prettyCode, refreshFromServer } from "./sync.js";
 import { h, field, riskTile, riskDot, reasonList, toast, confirmDialog, fmtDate, fmtAgo, codeBarcode, speakBtn, scanQrDialog, canScanQr, clear, initTabGlide, carePulse, withProgress, vitalsSparkline, uiIcon } from "./ui.js?v=33";
 import { ALL_SYMPTOMS } from "./risk.js";
 import { parseOffline } from "./nlu.js";
@@ -176,6 +176,7 @@ function openReferralSlipDialog({ woman, visit, referral, phc }) {
     `${woman.display_name} (${woman.age}y) · ${t("code")}: ${prettyCode(woman.code)}`,
     rk ? `${t("lvl_" + key)} · ${t("adv_" + rk.advice)}` : "",
     referral?.external_ref ? t("referral_pass", { ref: referral.external_ref }) : "",
+    referral?.fru_token ? `FRU Pass: ${location.origin}/#/fru-pass/${referral.fru_token}` : "",
     referral?.decision_note ? `PHC Note: ${referral.decision_note}` : "",
     phc?.name ? `PHC: ${phc.name}${phc.phc_phone ? " (" + phc.phc_phone + ")" : ""}` : "",
     phc?.fru_name ? `FRU: ${phc.fru_name}${phc.fru_phone ? " (" + phc.fru_phone + ")" : ""}` : "",
@@ -198,6 +199,10 @@ function openReferralSlipDialog({ woman, visit, referral, phc }) {
         }
         try { await navigator.clipboard?.writeText(summaryLines); toast(t("slip_copied"), "ok"); } catch {}
       } }, "📤 " + t("slip_share")),
+      referral?.fru_token ? h("button", { type: "button", class: "btn btn-secondary", onclick: async () => {
+        const url = `${location.origin}/#/fru-pass/${referral.fru_token}`;
+        try { await navigator.clipboard?.writeText(url); toast(t("slip_fru_copied"), "ok"); } catch { toast(url, "ok"); }
+      } }, "🔗 " + t("slip_fru_pass")) : null,
       h("button", { type: "button", class: "btn btn-secondary", onclick: () => window.print() }, t("print_card")),
       h("button", { type: "button", class: "btn btn-quiet", onclick: () => dlg.close() }, t("close"))));
   dlg.addEventListener("close", () => dlg.remove());
@@ -335,20 +340,26 @@ export async function beatView(ctx) {
 // ----------------------------------------------------------------------------------------- women
 export async function womenList(ctx, initialFilter = "all") {
   const all = (await womenAll()).sort((a, b) => a.display_name.localeCompare(b.display_name));
+  const villages = [...new Set(all.map((w) => w.village).filter(Boolean))].sort();
   const list = h("div", { class: "stack" });
   let filter = ["all", "attention", "due"].includes(initialFilter) ? initialFilter : "all";
   let query = "";
+  let vilFilter = "";
   const draw = () => {
     clear(list);
     const m = all.filter((w) => {
       if (filter === "attention" && !needsAttention(w)) return false;
       if (filter === "due" && !isDue(w)) return false;
+      if (vilFilter && w.village !== vilFilter) return false;
       if (query && !(w.display_name + " " + w.code).toLowerCase().includes(query.toLowerCase().replace(/-/g, ""))) return false;
       return true;
     });
     if (!m.length) list.append(h("p", { class: "empty" }, t("no_women")));
     m.forEach((w) => list.append(womanCard(w, ctx)));
   };
+  const vilSel = villages.length ? h("select", { class: "input", style: "max-width:165px", "aria-label": t("village"), onchange: (e) => { vilFilter = e.target.value; draw(); } },
+    h("option", { value: "" }, t("all_villages")),
+    villages.map((v) => h("option", { value: v }, v))) : null;
   const seg = initTabGlide(h("div", { class: "seg", role: "group" }, [["all", "filter_all"], ["attention", "filter_attention"], ["due", "filter_due"]].map(([k, lbl]) => {
     const b = h("button", { class: "seg-btn" + (filter === k ? " on" : ""), onclick: () => {
       filter = k;
@@ -362,6 +373,7 @@ export async function womenList(ctx, initialFilter = "all") {
   return h("section", { class: "page" }, h("h1", null, t("nav_women")),
     h("div", { class: "row" },
       h("input", { type: "search", class: "input search-expand", style: "flex:1", placeholder: t("search"), "aria-label": t("search"), oninput: (e) => { query = e.target.value; draw(); } }),
+      vilSel,
       canScanQr() ? h("button", { class: "btn btn-secondary", onclick: () => scanQrDialog((code) => ctx.go("/woman/" + code)) }, t("scan_card")) : null),
     seg, list,
     h("button", { class: "btn btn-secondary", onclick: () => ctx.go("/register") }, t("register_woman")));
@@ -432,6 +444,7 @@ export async function womanDetail(ctx, code) {
         w.birth_doses?.length ? h("span", { class: "chip" }, t("birth_chip", { v: w.birth_doses.map((d) => t("dose_" + d)).join(", ") })) : null,
         w.delivery_date ? h("span", { class: "chip" }, t("delivered_chip", { d: fmtDate(w.delivery_date) })) : null,
         w.birth_weight_kg != null ? h("span", { class: "chip" + (w.birth_weight_kg < 2.5 ? " chip-due" : "") }, t(w.birth_weight_kg < 2.5 ? "lbw_chip" : "wt_chip", { w: w.birth_weight_kg })) : null,
+        w.blood_group ? h("span", { class: "chip" + (w.rh_negative ? " chip-due" : "") }, w.rh_negative ? t("rh_alert_chip", { bg: w.blood_group }) : w.blood_group) : null,
         ref?.external_ref ? h("span", { class: "chip" }, t("referral_pass", { ref: ref.external_ref })) : null,
         ref?.outcome ? h("span", { class: "chip" }, t("outcome_" + ref.outcome)) : null,
         ref?.transport_status && ref.transport_status !== "none" ? h("span", { class: "chip ok" }, t("tr_" + ref.transport_status)) : null)),
@@ -573,6 +586,9 @@ export async function register(ctx) {
     const familyPhone = h("input", { class: "input", type: "tel", inputmode: "tel", autocomplete: "off", maxlength: 15 });
     const abha = h("input", { class: "input", autocomplete: "off", maxlength: 20 });
     const gravida = h("input", { class: "input", type: "number", inputmode: "numeric", min: 1, max: 20 });
+    const bgSel = h("select", { class: "input", "aria-label": t("blood_group") },
+      h("option", { value: "" }, t("bg_unknown")),
+      ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"].map((g) => h("option", { value: g }, g)));
     let hrHistory = false;
     const abhaNote = h("p", { class: "muted small" });
     const err = h("p", { class: "error", role: "alert" });
@@ -588,6 +604,7 @@ export async function register(ctx) {
         catch { abhaNote.textContent = t("voice_offline"); }
       }) }, t("abha_lookup")),
       field(t("gravida"), gravida),
+      field(t("blood_group"), bgSel),
       h("label", { class: "choice" }, h("input", { type: "checkbox", onchange: (e) => (hrHistory = e.target.checked) }), t("high_risk_history")),
       err,
       h("button", { type: "button", class: "btn btn-primary btn-xl", onclick: (e) => withProgress(e.currentTarget, async () => {
@@ -597,7 +614,7 @@ export async function register(ctx) {
         const g = gravida.value ? parseInt(gravida.value, 10) : null;
         const op = await registerWoman({ display_name: name.value.trim(), age: a, village_id: vil.value ? Number(vil.value) : null,
           villageName: vil.selectedOptions[0]?.textContent && vil.value ? vil.selectedOptions[0].textContent : null, phone: phone.value.trim() || null, family_phone: familyPhone.value.trim() || null, abha_ref: abha.value.trim() || null,
-          gravida: g && g >= 1 && g <= 20 ? g : null, high_risk_history: hrHistory,
+          gravida: g && g >= 1 && g <= 20 ? g : null, high_risk_history: hrHistory, blood_group: bgSel.value || null,
           consent: { given: true, method: consent.mode, language: consent.language, read_back_confirmed: true, given_at: consent.at } });
         stepDone(op);
       }) }, t("save_register")));
@@ -907,6 +924,19 @@ export async function syncPage(ctx) {
   const q = await queueAll();
   const hasFailed = q.some((i) => i.status === "failed");
   const describe = (i) => (i.op.op === "create_woman" ? `${t("register_woman")}: ${i.op.display_name}` : i.op.op === "create_visit" ? `${t("new_visit")}: ${prettyCode(i.op.woman_code)}` : i.op.op === "record_delivery" ? `${t("rec_delivery")}: ${prettyCode(i.op.woman_code)}` : i.op.op === "update_birth_plan" ? `${t("birth_plan_title")}: ${prettyCode(i.op.woman_code)}` : i.op.op === "log_missed_visit" ? `${t("reschedule_btn")}: ${prettyCode(i.op.woman_code)}` : `${t("withdraw")}: ${prettyCode(i.op.woman_code)}`);
+  const restoreInput = h("input", { type: "file", accept: "application/json", style: "display:none", onchange: async (e) => {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    try {
+      const parsed = JSON.parse(await f.text());
+      const n = await importQueueBackup(parsed?.queue || parsed);
+      toast(t("restore_ok", { n }), "ok");
+      ctx.render();
+    } catch {
+      toast(t("restore_bad"), "err");
+    }
+    restoreInput.value = "";
+  } });
   return h("section", { class: "page" },
     h("button", { type: "button", class: "btn btn-quiet", onclick: () => ctx.go("/") }, "‹ " + t("back")),
     h("h1", null, t("sync_title")),
@@ -917,6 +947,8 @@ export async function syncPage(ctx) {
       state.online ? h("button", { type: "button", class: "btn btn-secondary", onclick: (e) => withProgress(e.currentTarget, async () => { await refreshFromServer(); ctx.render(); }) }, t("refresh_status")) : null) : null,
     h("div", { class: "row" },
       h("button", { class: "btn btn-primary", disabled: !state.online, onclick: (e) => withProgress(e.currentTarget, async () => { await syncNow(); ctx.render(); }) }, t("sync_now")),
+      restoreInput,
+      h("button", { type: "button", class: "btn btn-quiet btn-restore-queue", onclick: () => restoreInput.click() }, "📥 " + t("restore_queue")),
       q.length ? h("button", { class: "btn btn-quiet", onclick: () => {
         const blob = new Blob([JSON.stringify({ exported_at: new Date().toISOString(), queue: q }, null, 2)], { type: "application/json" });
         const url = URL.createObjectURL(blob);

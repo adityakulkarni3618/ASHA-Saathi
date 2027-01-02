@@ -8,7 +8,7 @@ export async function initI18n() {
   const entries = await Promise.all(
     ["en", "mr", "hi"].map(async (code) => {
       try {
-        const res = await fetch(`/i18n/${code}.json?v=35`, { cache: "force-cache" });
+        const res = await fetch(`/i18n/${code}.json?v=36`, { cache: "force-cache" });
         if (!res.ok) return [code, {}];
         return [code, await res.json()];
       } catch {
@@ -42,7 +42,8 @@ const REASONS = {
     preeclampsia_proteinuria: "High BP/swelling with urine protein {val} (pre-eclampsia sign)", urine_protein_high: "High urine protein ({val})", urine_protein_watch: "Urine protein {val}",
     baby_temp_danger: "Newborn abnormal temperature ({temp}°C)", baby_fast_breathing: "Newborn fast breathing ({rr}/min)", baby_jaundice: "Newborn jaundice seen",
     temp_implausible: "Temperature {temp}°C looks like a mistake", pulse_implausible: "Pulse {pulse} looks like a mistake", spo2_implausible: "SpO₂ {spo2}% looks like a mistake",
-    baby_temp_implausible: "Newborn temperature {temp}°C looks like a mistake", baby_resp_implausible: "Newborn breathing rate {rr} looks like a mistake" },
+    baby_temp_implausible: "Newborn temperature {temp}°C looks like a mistake", baby_resp_implausible: "Newborn breathing rate {rr} looks like a mistake",
+    rh_negative_antid: "Rh-negative ({bg}): check Anti-D prophylaxis at 28w / post-delivery" },
   mr: { bp_severe: "रक्तदाब खूप जास्त ({sys}/{dia})", bp_high: "रक्तदाब जास्त ({sys}/{dia})", bp_shock: "रक्तदाब धोकादायकरीत्या कमी ({sys}/{dia})", bp_borderline: "रक्तदाब सीमारेषेवर ({sys}/{dia})", bp_low: "रक्तदाब कमी ({sys}/{dia})",
     hb_severe: "तीव्र रक्तक्षय (Hb {hb})", hb_moderate: "मध्यम रक्तक्षय (Hb {hb})", hb_mild: "सौम्य रक्तक्षय (Hb {hb})", age_young: "18 वर्षांपेक्षा कमी वय", age_older: "35 वर्षे किंवा जास्त वय", post_term: "{weeks} आठवडे: तारीख उलटून गेली",
     preterm_labour: "37 आठवड्यांपूर्वी प्रसववेदना", labour_signs: "प्रसववेदना", preeclampsia_pattern: "जास्त BP सोबत डोकेदुखी, धूसर दिसणे किंवा सूज (प्रीक्लॅम्पसियाची शक्यता)",
@@ -55,7 +56,8 @@ const REASONS = {
     preeclampsia_proteinuria: "जास्त BP/सूज आणि लघवीत प्रोटीन {val} (प्रीक्लॅम्पसियाची शक्यता)", urine_protein_high: "लघवीत जास्त प्रोटीन ({val})", urine_protein_watch: "लघवीत प्रोटीन {val}",
     baby_temp_danger: "बाळाचे तापमान असुरक्षित ({temp}°C)", baby_fast_breathing: "बाळाचा श्वास खूप जलद ({rr}/मिनिट)", baby_jaundice: "नवजात बाळाला कावीळ",
     temp_implausible: "तापमान {temp}°C चुकीचे वाटते", pulse_implausible: "नाडी {pulse} चुकीची वाटते", spo2_implausible: "SpO₂ {spo2}% चुकीचे वाटते",
-    baby_temp_implausible: "बाळाचे तापमान {temp}°C चुकीचे वाटते", baby_resp_implausible: "बाळाचा श्वास दर {rr} चुकीचा वाटतो" },
+    baby_temp_implausible: "बाळाचे तापमान {temp}°C चुकीचे वाटते", baby_resp_implausible: "बाळाचा श्वास दर {rr} चुकीचा वाटतो",
+    rh_negative_antid: "Rh-निगेटिव्ह ({bg}): 28 आठवडे / प्रसूतीनंतर Anti-D इंजेक्शनची तपासणी करा" },
   hi: { bp_severe: "रक्तचाप बहुत ज़्यादा ({sys}/{dia})", bp_high: "रक्तचाप ज़्यादा ({sys}/{dia})", bp_shock: "रक्तचाप ख़तरनाक रूप से कम ({sys}/{dia})", bp_borderline: "रक्तचाप सीमा पर ({sys}/{dia})", bp_low: "रक्तचाप कम ({sys}/{dia})",
     hb_severe: "गंभीर खून की कमी (Hb {hb})", hb_moderate: "मध्यम खून की कमी (Hb {hb})", hb_mild: "हल्की खून की कमी (Hb {hb})", age_young: "18 वर्ष से कम उम्र", age_older: "35 वर्ष या ज़्यादा उम्र", post_term: "{weeks} सप्ताह: तारीख़ निकल गई",
     preterm_labour: "37 सप्ताह से पहले प्रसव पीड़ा", labour_signs: "प्रसव पीड़ा", preeclampsia_pattern: "ज़्यादा BP के साथ सिरदर्द, धुंधला दिखना या सूजन (प्रीक्लेम्पसिया की आशंका)",
@@ -68,7 +70,8 @@ const REASONS = {
     preeclampsia_proteinuria: "ज़्यादा BP/सूजन व यूरिन प्रोटीन {val} (प्रीक्लेम्पसिया संकेत)", urine_protein_high: "यूरिन प्रोटीन अधिक ({val})", urine_protein_watch: "यूरिन प्रोटीन {val}",
     baby_temp_danger: "शिशु का तापमान असामान्य ({temp}°C)", baby_fast_breathing: "शिशु की साँस बहुत तेज़ ({rr}/मिनट)", baby_jaundice: "शिशु में पीलिया",
     temp_implausible: "तापमान {temp}°C गलत लगता है", pulse_implausible: "नाड़ी {pulse} गलत लगती है", spo2_implausible: "SpO₂ {spo2}% गलत लगता है",
-    baby_temp_implausible: "शिशु तापमान {temp}°C गलत लगता है", baby_resp_implausible: "शिशु साँस दर {rr} गलत लगती है" },
+    baby_temp_implausible: "शिशु तापमान {temp}°C गलत लगता है", baby_resp_implausible: "शिशु साँस दर {rr} गलत लगती है",
+    rh_negative_antid: "Rh-नेगेटिव ({bg}): 28 सप्ताह / प्रसव के बाद Anti-D इंजेक्शन की जाँच करें" },
 };
 
 let lang = (typeof localStorage !== "undefined" && localStorage.getItem("lang")) || "mr";

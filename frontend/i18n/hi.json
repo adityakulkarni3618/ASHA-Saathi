@@ -408,5 +408,14 @@
   "sync_diff_title": "सिंक अंतर जाँच",
   "sync_diff_local": "इस फ़ोन पर रुका रिकॉर्ड",
   "sync_diff_server": "वर्तमान सहेजा रिकॉर्ड",
-  "role_fru_staff": "CHC / FRU स्वागत डेस्क"
+  "role_fru_staff": "CHC / FRU स्वागत डेस्क",
+  "blood_group": "ब्लड ग्रुप (वैकल्पिक)",
+  "bg_unknown": "अज्ञात / जाँच नहीं हुई",
+  "rh_alert_chip": "Rh− ({bg}) Anti-D जाँच",
+  "restore_queue": "बैकअप JSON रिस्टोर करें",
+  "restore_ok": "{n} रिकॉर्ड कतार में वापस जोड़े गए",
+  "restore_bad": "अमान्य बैकअप फ़ाइल",
+  "slip_fru_pass": "FRU पास लिंक कॉपी करें",
+  "slip_fru_copied": "FRU आगमन पास लिंक कॉपी हो गया",
+  "all_villages": "सभी गाँव"
 }

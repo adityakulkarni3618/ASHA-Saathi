@@ -408,5 +408,14 @@
   "sync_diff_title": "Sync Conflict Inspector",
   "sync_diff_local": "Queued on this phone",
   "sync_diff_server": "Current record on server/phone",
-  "role_fru_staff": "CHC / FRU Receiving Desk"
+  "role_fru_staff": "CHC / FRU Receiving Desk",
+  "blood_group": "Blood group (optional)",
+  "bg_unknown": "Not tested / unknown",
+  "rh_alert_chip": "Rh− ({bg}) Anti-D Check",
+  "restore_queue": "Restore Backup JSON",
+  "restore_ok": "Restored {n} queued records",
+  "restore_bad": "Invalid queue backup JSON file",
+  "slip_fru_pass": "Copy FRU Arrival Pass",
+  "slip_fru_copied": "Scoped FRU Arrival Pass link copied",
+  "all_villages": "All villages"
 }
